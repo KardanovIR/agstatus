@@ -4,15 +4,17 @@
 //
 //  How the board arranges itself: which project each card is under and the
 //  order the projects come in, which agents get a head and whether the heads
-//  are pinned, which of two arrangements a width allows, which form a head
-//  takes at the width it is given, which side a card sits on where cards run
-//  two across, the order a reader meets the cards in, which card the
-//  needs-you bar names, which blocks are not news, and when the bar beats.
+//  are pinned, which of three arrangements a width and a text size allow,
+//  which form a head takes at the width it is given, which side a card sits
+//  on where cards run two across, the order a reader meets the cards in,
+//  which card the needs-you bar names, which blocks are not news, and when
+//  the bar beats. What only the kanban needs is in KanbanLayout.swift.
 //
 //  Values only — no views. Everything here is arithmetic on a measured width
 //  and on the store's own array, which is what lets it be checked by the
 //  assertion tables at the bottom rather than by looking at a screenshot.
-//  The views that draw the result are in AgentSections.swift and BoardView.swift.
+//  The views that draw the result are in AgentSections.swift, BoardView.swift
+//  and KanbanBoard.swift.
 //
 
 import CoreGraphics
@@ -107,9 +109,10 @@ enum ProjectKey: Hashable {
     /// before `agstatus` — and No project always last. Never by activity,
     /// state or arrival: a section that moved up the board because one of its
     /// cards got busy would be a card moving on a change of state, which is
-    /// the one thing this board does not do. A new project takes its place in
-    /// the alphabet, and the sections after it move down as its first card
-    /// arrives.
+    /// the one thing a board of sections does not do. A new project takes its
+    /// place in the alphabet, and the sections after it move down as its
+    /// first card arrives. The kanban moves a card on a change of state, and
+    /// keeps the cards in progress in this order.
     ///
     /// Compared as UTF-16 code units, the lowercased name first: what
     /// JavaScript's `<` does on `toLowerCase()` and Kotlin's `compareTo` on
@@ -167,7 +170,8 @@ extension Session {
     /// is to say when the session has moved. The card then reads "in web".
     ///
     /// Under the project's label a card no longer says "in acme-api": the
-    /// label already does, for every card beneath it. That includes a titled
+    /// label already does, for every card beneath it, and on the kanban each
+    /// card shows its project. That includes a titled
     /// session, which 1.6.5 always gave its folder, and a worktree root,
     /// which reports its repository and is grouped under it.
     ///
@@ -217,8 +221,10 @@ struct ProjectSection: Identifiable, Equatable {
     /// This project's sessions in the store's order, filtered and NEVER
     /// re-sorted. A card keeps its place: the store puts a new session on
     /// top and freezes everyone else's position, and a sort here would
-    /// quietly undo that. So a new session goes on top of its section, and a
-    /// card that becomes blocked stays where it is: the bar is the way to it.
+    /// quietly undo that. So a new session goes on top of its section, and
+    /// where sections are drawn a card that becomes blocked stays where it
+    /// is: the bar is the way to it. The kanban moves such a card, by an
+    /// order of its own (`ColumnPlaces`).
     let sessions: [Session]
 
     /// What the list and the stack know a section by: a case of its own,
@@ -273,7 +279,8 @@ struct SectionLabel: Equatable {
 /// hook event every head was a new value and ran again — and measured every
 /// reset time in every one of its meters again — for a message changing on a
 /// card it does not draw. Handed this and compared as a value (`AgentHead`'s
-/// `==`), a head runs when one of these changes, and otherwise not at all.
+/// `==`), a head runs when one of these changes, and otherwise not at all. The
+/// kanban's limits panel is handed the same values.
 ///
 /// No blocked count any more. The heads gave the alarm up to the needs-you
 /// bar, so a card becoming blocked is not a head's news either, and red in a
@@ -318,18 +325,25 @@ extension Array where Element == AgentSummary {
 
 // MARK: - BoardArrangement
 
-/// Which arrangement a width allows. This is the whole rule:
+/// Which arrangement a width and a text size allow. This is the whole rule:
 ///
 ///     fit = how many `minColumn` columns the board holds
 ///     fit < 2, or a short
 ///     screen              → list: one list of sections under sticky labels
-///     otherwise           → stacked: sections stacked full width, cards two
+///     an accessibility
+///     text size           → stacked: sections stacked full width, cards two
 ///                           across inside each
+///     otherwise           → kanban: three columns by whose turn it is
 ///
-/// One wide arrangement for any number of projects. It is 1.6.5's "more
-/// agents than fit" board keyed by project, and the agent columns retired with
-/// the agent sections: a column per project could hold two or three of them,
-/// and a board of nine would have needed both arrangements anyway.
+/// The kanban is docs/design/ipad-kanban.md's. Its columns are three whatever
+/// the width, so one rule decides it. At an accessibility text size they
+/// would each be a word wide, and a wide board keeps the arrangement it had
+/// before there was a kanban.
+///
+/// That is one arrangement for any number of projects: 1.6.5's "more agents
+/// than fit" board keyed by project. The agent columns retired with the agent
+/// sections: a column per project could hold two or three of them, and a
+/// board of nine would have needed both arrangements anyway.
 ///
 /// Decided by MEASURED width and never by horizontal size class. An iPad in
 /// Split View or Slide Over is a regular-width device showing a phone-width
@@ -345,6 +359,7 @@ extension Array where Element == AgentSummary {
 enum BoardArrangement: Equatable {
     case list
     case stacked
+    case kanban
 
     /// The narrowest a column may be. At 340pt a card with a Focus button
     /// leaves the name about 211pt — some twenty characters a line. That
@@ -387,11 +402,13 @@ enum BoardArrangement: Equatable {
     /// reader exists to avoid.
     static let narrowPinnedWindows = 4
 
-    /// The most strips a wide board pins, one to a row. A lone agent's strip
-    /// is pinned whatever it holds; two are pinned at a standard text size
-    /// with at most `narrowPinnedWindows` windows each, two rows of about 80pt
-    /// over a board of 746. From a third, or at an accessibility size, the
-    /// strips lead the scroll instead.
+    /// The most strips a stacked board pins, one to a row. A lone agent's
+    /// strip is pinned whatever it holds; two are pinned at a standard text
+    /// size with at most `narrowPinnedWindows` windows each, two rows of about
+    /// 80pt over a board of 746. From a third, or at an accessibility size,
+    /// the strips lead the scroll instead. A board is only stacked at an
+    /// accessibility size now, so the second is no longer pinned on any; the
+    /// rule is the one it was.
     static let widePinnedHeads = 2
 
     /// Whether the heads scroll away at the top of the board, leaving nothing
@@ -406,10 +423,14 @@ enum BoardArrangement: Equatable {
     /// phone at AX4 they left the cards about 90pt. `compactHeight` is a phone
     /// held sideways, short of height in the same way at every text size.
     ///
-    /// A wide board's strips have the whole width each, so a window gets a
+    /// A stacked board's strips have the whole width each, so a window gets a
     /// track of its own beside the others and six come to two rows of a
     /// strip. A lone agent's is always pinned; two are while
     /// `widePinnedHeads` allows.
+    ///
+    /// The kanban's limits panel is always pinned. Its headings are fixed
+    /// above the scroll, and limits that led the scroll would come between
+    /// them and the cards.
     static func headsScroll(_ arrangement: BoardArrangement, agents: Int, windows: Int = 0,
                             largeText: Bool = false, compactHeight: Bool = false) -> Bool {
         switch arrangement {
@@ -419,12 +440,15 @@ enum BoardArrangement: Equatable {
         case .stacked:
             agents > widePinnedHeads
                 || (agents == widePinnedHeads && (largeText || windows > narrowPinnedWindows))
+        case .kanban:
+            false
         }
     }
 
-    /// Between two projects, and what `fit` keeps between two columns. Twice
-    /// the gap between two cards, on purpose: proximity is what says which
-    /// cards belong to which label, so nothing has to be drawn around them.
+    /// Between two projects, between two of the kanban's columns, and what
+    /// `fit` keeps between two columns. Twice the gap between two cards, on
+    /// purpose: proximity is what says which cards belong to which label or
+    /// heading, so nothing has to be drawn around them.
     static let sectionGap = Theme.Space.lg
 
     /// Between two cards, down a side or across a pair.
@@ -454,15 +478,21 @@ enum BoardArrangement: Equatable {
     ///
     /// `compactHeight` is a compact vertical size class, a phone held
     /// sideways, and it keeps the list whatever the width (see above).
+    ///
+    /// `largeText` is an accessibility text size. It is asked only of a board
+    /// that is not a list, so what is a list is what it was before there was
+    /// a kanban, at every width and text size.
     static func resolve(width: CGFloat, minColumn: CGFloat = minColumn,
-                        compactHeight: Bool = false) -> BoardArrangement {
-        fit(width: width, minColumn: minColumn) < 2 || compactHeight ? .list : .stacked
+                        compactHeight: Bool = false, largeText: Bool = false) -> BoardArrangement {
+        if fit(width: width, minColumn: minColumn) < 2 || compactHeight { return .list }
+        return largeText ? .stacked : .kanban
     }
 
     /// The width of one of `count` equal tracks sharing `width`.
     ///
     /// Every track on the board is this number, applied as a fixed frame —
-    /// heads two across and the two sides of a section alike. Two rows that
+    /// heads two across, the two sides of a section and the kanban's columns
+    /// (`Lane.column`) alike. Two rows that
     /// each asked for "equal shares" would agree only while nothing in either
     /// had a larger minimum, and one unshrinkable line in one card would be
     /// enough to pull a side out of line with the next section's. The same
@@ -476,7 +506,10 @@ enum BoardArrangement: Equatable {
     /// `minColumn` scaled as the caller scales it.
     ///
     /// A stacked board's two sides are, by construction: `fit` admits a
-    /// second column only once each is that wide (checked in `verify`). The
+    /// second column only once each is that wide (checked in `verify`). Most
+    /// of the kanban's columns are not, but its cards choose their form by
+    /// `LaneCard`, and it is never at an accessibility size, where this
+    /// decides anything. The
     /// list is a column only where its width is one — an iPad's full width,
     /// or a phone held sideways at the smaller accessibility sizes (635 to
     /// 800pt against a column of 527 at AX1 and 629 at AX2; the 6.9" at AX3
@@ -486,7 +519,11 @@ enum BoardArrangement: Equatable {
     /// change a card's arrangement.
     static func cardIsColumnWide(_ arrangement: BoardArrangement, width: CGFloat,
                                  minColumn: CGFloat = minColumn) -> Bool {
-        arrangement == .stacked || width >= minColumn
+        switch arrangement {
+        case .list: width >= minColumn
+        case .stacked: true
+        case .kanban: Lane.column(in: width) >= minColumn
+        }
     }
 }
 
@@ -688,7 +725,8 @@ struct DrawnTop: Equatable {
 enum ReadingOrder {
     /// Sections in their order, then each section's cards in theirs: top to
     /// bottom in the list, and two across where they are drawn — by each
-    /// card's top edge, the leading side first on a tie.
+    /// card's top edge, the leading side first on a tie. The kanban has no
+    /// sections: it is read by its columns (`ColumnPlaces.reading`).
     ///
     /// The two sides of a section keep their own cards, at their own
     /// heights, so a card's place down its side is not its row: beside a card
@@ -764,10 +802,17 @@ enum ReadingOrder {
 
 /// What the needs-you bar says, and the card it brings.
 ///
-/// The board's one alarm, present only while a session is blocked. `done` is
-/// never counted: Codex has no session-end hook, so its finished cards rest on
-/// the board for a day, and a standing "6 done" would be a tally of nothing.
+/// The board's one alarm, present only while a session is blocked — and on
+/// the kanban, whose Needs you column is the alarm, only while a blocked card
+/// cannot be read without scrolling (`HiddenCards`). `done` is never counted:
+/// Codex has no session-end hook, so its finished cards rest on the board for
+/// a day, and a standing "6 done" would be a tally of nothing.
 struct NeedsYou: Equatable {
+    /// The bar's least height, a control's, and its height at every standard
+    /// text size while it keeps to one line. On the kanban it is the band the
+    /// bar would cover, in which no blocked card counts as read.
+    static let barHeight: CGFloat = 44
+
     /// What the bar draws, and nothing else: the blocked count, the session
     /// it names and where that session is, and whether a press brings this
     /// one or the next. Not the session, whose message and tokens change on
@@ -819,7 +864,8 @@ struct NeedsYou: Equatable {
     /// or its agent's for a session that has none, and its project — "in
     /// acme-api" — or, in No project, its agent: the Codex Desktop session
     /// that started at `/` is "Reading the brief · Codex". Never the live
-    /// folder: the project is the section the reader goes looking under.
+    /// folder: the project is the section the reader goes looking under, and
+    /// what a card on the kanban shows.
     ///
     /// The place is left out where it would only say the name again, as the
     /// card's own "in <folder>" is: an untitled Codex session in acme-api,
@@ -942,6 +988,11 @@ struct StandingBlocks {
 ///   for blocks that landed while the reader was away, nor on the way back.
 /// - Reduce Motion is off. Under it the count changes in place, as
 ///   everything on the board does, and the voice carries the news.
+///
+/// On the kanban the bar is there only while a blocked card cannot be read,
+/// so it rests on nothing while they all can. A block that brings it out is
+/// its arrival, and one the reader can see where it stands is no news here
+/// (`BoardView.noteBeat`).
 ///
 /// A value, so that its rule is checked on its own (`verifyBarBeat`). The
 /// board keeps it, waits out its half second, and draws the beat
@@ -1281,6 +1332,7 @@ extension BoardArrangement {
         verifyBarTravel()
         verifyMatrix()
         verifySubtaskSlots()
+        Lane.verify()
     }
 
     private static func card(_ id: String, _ source: String = "claude", _ status: AgentStatus = .coding,
@@ -1551,15 +1603,34 @@ extension BoardArrangement {
         // The threshold itself: two 340pt columns and one 24pt gap.
         assert(fit(width: 703) == 1 && fit(width: 704) == 2, "two columns from 704")
         assert(fit(width: 0) == 1 && fit(width: -20) == 1, "never less than one")
-        assert(fit(width: 1344) == 3 && resolve(width: 1344) == .stacked, "three fit, one arrangement")
+        assert(fit(width: 1344) == 3 && resolve(width: 1344) == .kanban, "three fit, one arrangement")
         // Large text raises the bar instead of squeezing the columns.
         assert(resolve(width: 1000, minColumn: 340 * 1.55) == .list, "scaled column")
         // A phone held sideways keeps the list, at the widths a phone has on
         // its side, where the width alone would give it two columns.
         for width: CGFloat in [702, 718, 800] {
             assert(resolve(width: width, compactHeight: true) == .list, "held sideways at \(width)")
+            assert(resolve(width: width, compactHeight: true, largeText: true) == .list, "and at large text")
         }
-        assert(resolve(width: 800) == .stacked, "by its width alone, stacked")
+        assert(resolve(width: 800) == .kanban, "by its width alone, a kanban")
+        assert(resolve(width: 800, largeText: true) == .stacked, "and at an accessibility size, stacked")
+        // At every width, every text size — title3's, and 20pt is the default
+        // — and both heights, the list is exactly what it was before there
+        // was a kanban. Of the rest, the standard sizes are the kanban's.
+        let title3: [CGFloat] = [17, 18, 19, 20, 22, 24, 26, 31, 37, 43, 49, 55]
+        for (index, points) in title3.enumerated() {
+            let column = minColumn * points / 20
+            let largeText = index >= 7
+            for width in stride(from: CGFloat(0), through: 1400, by: 1) {
+                for compactHeight in [false, true] {
+                    let wasList = fit(width: width, minColumn: column) < 2 || compactHeight
+                    let now = resolve(width: width, minColumn: column, compactHeight: compactHeight,
+                                      largeText: largeText)
+                    assert(now == (wasList ? .list : largeText ? .stacked : .kanban),
+                           "\(width) wide at \(points)pt, \(compactHeight ? "short" : "tall")")
+                }
+            }
+        }
 
         // The phone pins two heads and no more, and none at an accessibility
         // size or on its side: 1.6.5's rule, unchanged.
@@ -1592,6 +1663,12 @@ extension BoardArrangement {
         }
         assert(headsScroll(.stacked, agents: 2, largeText: true), "two strips at large text")
         assert(!headsScroll(.stacked, agents: 0), "no strips")
+        // The kanban's limits panel, whatever it holds.
+        for agents in 0...4 {
+            for windows in 0...6 {
+                assert(!headsScroll(.kanban, agents: agents, windows: windows), "a panel of \(agents), \(windows)")
+            }
+        }
 
         // A card is a column wide two across, by `fit`, and in the list only
         // where the list's width is one. At AX1 a column is 527pt (title3 at
@@ -1606,6 +1683,8 @@ extension BoardArrangement {
         assert(cardIsColumnWide(.list, width: 1000, minColumn: ax5), "13\" portrait list at AX5")
         assert(!cardIsColumnWide(.list, width: 802, minColumn: ax5), "11\" portrait list at AX5")
         assert(cardIsColumnWide(.stacked, width: 1344, minColumn: ax1), "two across at AX1")
+        assert(cardIsColumnWide(.kanban, width: 1162) && !cardIsColumnWide(.kanban, width: 802),
+               "a kanban's card is a column wide where its column is")
         for width in stride(from: CGFloat(704), through: 1400, by: 1) where fit(width: width) >= 2 {
             assert(track(width: width, count: 2, gap: cardGap) >= minColumn, "a side is a column at \(width)")
         }
@@ -2420,6 +2499,27 @@ extension BoardArrangement {
         pass(1)
         assert(verdicts == [.away, .away, .away, .beats], "back in front, a rise beats")
 
+        // The kanban, where the bar shows its blocked cards only while one of
+        // them cannot be read, and is noted as showing none until then.
+        // Scrolled away from two, the bar comes with both, which is no news:
+        // no beat. Then a third blocks, and that is one.
+        board(blocked: [])
+        assert(!beat.note(old: [], new: ["a", "b"], news: [], inFront: true, at: now), "no news, no half second")
+        pass(5)
+        assert(beat.note(old: ["a", "b"], new: ["c", "a", "b"], news: ["c"], inFront: true, at: now)
+               && beat.end(blocked: ["c", "a", "b"], inFront: true, moves: true, at: now) == .beats,
+               "a block that lands out of sight beats")
+        // A block that pushes another out of sight brings the bar out. It was
+        // noted while the bar showed nothing, so it has arrived and not beaten,
+        // and so has one that lands as it arrives.
+        board(blocked: [])
+        assert(!beat.note(old: [], new: [], news: [], inFront: true, at: now), "a block in view is not the bar's")
+        assert(!beat.note(old: [], new: ["c", "a"], news: [], inFront: true, at: now), "which comes out for it")
+        pass(0.3)
+        assert(beat.note(old: ["c", "a"], new: ["d", "c", "a"], news: ["d"], inFront: true, at: now)
+               && beat.end(blocked: ["d", "c", "a"], inFront: true, moves: true, at: now) == .arrival,
+               "nor for one that lands as it comes out")
+
         // The rule's order: what the trace says first.
         assert(BarBeat.verdict(rest: 0, answered: false, count: 1, inFront: false, moves: false) == .arrival
                && BarBeat.verdict(rest: 2, answered: false, count: 2, inFront: false, moves: false) == .noRise
@@ -2448,7 +2548,7 @@ extension BoardArrangement {
             ("default", 1, false), ("xxxL", 26.0 / 20, false), ("AX1", 31.0 / 20, true),
             ("AX3", 43.0 / 20, true), ("AX5", 55.0 / 20, true),
         ]
-        let L = BoardArrangement.list, S = BoardArrangement.stacked
+        let L = BoardArrangement.list, S = BoardArrangement.stacked, K = BoardArrangement.kanban
         // Each board's width inside its gutters, whether it is a phone on its
         // side, and the arrangement at each size above.
         let boards: [(device: String, width: CGFloat, sideways: Bool, expected: [BoardArrangement])] = [
@@ -2457,10 +2557,11 @@ extension BoardArrangement {
             ("6.9\" phone", 408, false, [L, L, L, L, L]),
             ("6.9\" phone on its side", 800, true, [L, L, L, L, L]),
             ("iPad in Split View", 646, false, [L, L, L, L, L]),
-            ("11\" iPad upright", 802, false, [S, L, L, L, L]),
-            ("11\" iPad on its side", 1178, false, [S, S, S, L, L]),
-            ("13\" iPad upright", 1000, false, [S, S, L, L, L]),
-            ("13\" iPad on its side", 1344, false, [S, S, S, L, L]),
+            ("11\" iPad upright", 802, false, [K, L, L, L, L]),
+            ("11\" iPad on its side", 1162, false, [K, K, S, L, L]),
+            ("newer 11\" iPad on its side", 1178, false, [K, K, S, L, L]),
+            ("13\" iPad upright", 1000, false, [K, K, L, L, L]),
+            ("13\" iPad on its side", 1344, false, [K, K, S, L, L]),
         ]
         // Whether the heads are pinned for one, two and three agents, with
         // at most four windows a head and then with five.
@@ -2470,6 +2571,7 @@ extension BoardArrangement {
             case (.list, _, _): ([false, false, false], [false, false, false])
             case (.stacked, false, _): ([true, true, false], [true, false, false])
             case (.stacked, true, _): ([true, false, false], [true, false, false])
+            case (.kanban, _, _): ([true, true, true], [true, true, true])
             }
         }
         // Twelve folder names, chosen to exercise the order — mixed case, a
@@ -2483,11 +2585,13 @@ extension BoardArrangement {
         // What a board holds depends on its arrangement and not on how it
         // came to have it, so each one is checked once however many widths
         // and sizes lead to it — the whole cross product is still walked.
+        let kinds = [L, S, K]
         var checked = Set<[Int]>()
         for board in boards {
             for (size, arrangement) in zip(sizes, board.expected) {
                 let column = minColumn * size.scale
-                let resolved = resolve(width: board.width, minColumn: column, compactHeight: board.sideways)
+                let resolved = resolve(width: board.width, minColumn: column, compactHeight: board.sideways,
+                                       largeText: size.large)
                 let at = "\(board.device) at \(size.name)"
                 assert(resolved == arrangement, "the arrangement of a \(at)")
                 if arrangement == .stacked {
@@ -2503,7 +2607,7 @@ extension BoardArrangement {
                 }
                 for projects in 0...12 {
                     for agents in 1...3
-                    where checked.insert([projects, agents, arrangement == .list ? 0 : 1]).inserted {
+                    where checked.insert([projects, agents, kinds.firstIndex(of: arrangement) ?? 0]).inserted {
                         verifyBoard(projects: projects, agents: agents, arrangement: arrangement,
                                     names: names, sorted: sorted, sources: sources, at: at)
                     }
@@ -2539,28 +2643,38 @@ extension BoardArrangement {
                    "the store's order inside \(section.key.title): \(label)")
         }
 
-        let sides = CardSides().resolved(for: sections)
-        for section in sections {
-            assert(section.sessions.enumerated().allSatisfy { sides[$0.element.id] == ($0.offset % 2 == 0 ? .leading : .trailing) },
-                   "a first fill alternates in \(section.key.title): \(label)")
-        }
-        let order = ReadingOrder.make(sections, arrangement: arrangement, sides: sides)
-        assert(order.count == sessions.count && Set(order.map(\.id)).count == sessions.count,
-               "every card read once: \(label)")
-        // On a first fill, row by row is the section's own order.
-        assert(order.map(\.id) == sections.flatMap(\.sessions).map(\.id), "read section by section: \(label)")
-        // And drawn, every card one height, it still is: where cards are
-        // drawn changes the order only where their heights differ.
-        var level: [String: DrawnTop] = [:]
-        for section in sections {
-            for side in CardSides.Side.allCases {
-                for (row, session) in sides.cards(section.sessions, on: side).enumerated() {
-                    level[session.id] = DrawnTop(section: section.key, y: 8 + CGFloat(row) * 124)
+        let order: [Session]
+        if arrangement == .kanban {
+            // By column: the blocked cards, which all reported at once and so
+            // are in the store's order, then the rest by project.
+            order = ColumnPlaces().resolved(for: sessions).reading(sessions)
+            let inProgress = sections.flatMap(\.sessions).filter { $0.status != .blocked }
+            assert(order.map(\.id) == (sessions.filter { $0.status == .blocked } + inProgress).map(\.id),
+                   "read column by column: \(label)")
+        } else {
+            let sides = CardSides().resolved(for: sections)
+            for section in sections {
+                assert(section.sessions.enumerated().allSatisfy { sides[$0.element.id] == ($0.offset % 2 == 0 ? .leading : .trailing) },
+                       "a first fill alternates in \(section.key.title): \(label)")
+            }
+            order = ReadingOrder.make(sections, arrangement: arrangement, sides: sides)
+            // On a first fill, row by row is the section's own order.
+            assert(order.map(\.id) == sections.flatMap(\.sessions).map(\.id), "read section by section: \(label)")
+            // And drawn, every card one height, it still is: where cards are
+            // drawn changes the order only where their heights differ.
+            var level: [String: DrawnTop] = [:]
+            for section in sections {
+                for side in CardSides.Side.allCases {
+                    for (row, session) in sides.cards(section.sessions, on: side).enumerated() {
+                        level[session.id] = DrawnTop(section: section.key, y: 8 + CGFloat(row) * 124)
+                    }
                 }
             }
+            assert(ReadingOrder.make(sections, arrangement: arrangement, sides: sides, tops: level).map(\.id)
+                   == order.map(\.id), "drawn at one height, the same order: \(label)")
         }
-        assert(ReadingOrder.make(sections, arrangement: arrangement, sides: sides, tops: level).map(\.id)
-               == order.map(\.id), "drawn at one height, the same order: \(label)")
+        assert(order.count == sessions.count && Set(order.map(\.id)).count == sessions.count,
+               "every card read once: \(label)")
 
         let blocked = order.filter { $0.status == .blocked }.map(\.id)
         var after: String?

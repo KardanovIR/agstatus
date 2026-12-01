@@ -4,9 +4,11 @@ import UIKit
 import os
 #endif
 
-/// The live board: one glanceable card per agent session, in one section per
-/// project, under the agents' heads, with one needs-you bar at the bottom
-/// while anything is blocked.
+/// The live board: one glanceable card per agent session, under the agents'
+/// limits, in one section per project, with one needs-you bar at the bottom
+/// while anything is blocked. On an iPad the cards stand in three columns by
+/// whose turn it is instead, and the bar shows only while a blocked card
+/// cannot be read (docs/design/ipad-kanban.md).
 struct BoardView: View {
     @Environment(SessionStore.self) private var store
     @Environment(NotificationManager.self) private var notifications
@@ -56,9 +58,22 @@ struct BoardView: View {
     /// reading order follows (`CardTops`). Not observed: layout writes it.
     @State private var cardTops = CardTops()
     /// Counts the times layout has changed the order the stacked board's
-    /// cards are read in, and is the one thing about where cards are drawn
-    /// that the board observes (`cardsMoved`).
+    /// cards are read in, and is the one thing about where its cards are
+    /// drawn that the board observes (`cardsMoved`).
     @State private var reorders = 0
+    /// Which kanban column each card is in, and the order of each. Here
+    /// beside `sides` for the same reason: turned at a large text size, an
+    /// iPad goes to its list and back.
+    @State private var columnPlaces = ColumnPlaces()
+    /// Which of the kanban's cards cannot be read without scrolling.
+    @State private var sight = CardSight()
+    /// When the kanban's cards are in flight: what a tap on Focus and the
+    /// store's held frames ask. Not observed.
+    @State private var flights = CardFlights()
+    /// What the kanban was last drawn with, which the next pass is weighed
+    /// against to tell whether its changes move (`MoveGate`). Nil while
+    /// another arrangement is showing, so a kanban just arrived at is drawn.
+    @State private var drawnGate: MoveGate<BoardPlan.Shape>?
     /// Redraws every minute so the "resets in …" countdowns stay honest. One
     /// clock for the whole board, handed to every head: heads now live both
     /// above the scroll view and inside it, and a clock apiece would let two
@@ -99,13 +114,18 @@ struct BoardView: View {
     @ScaledMetric(relativeTo: .caption2) private var lampMetric: CGFloat = 9
 
     /// At an accessibility size a phone's heads lead the list and scroll
-    /// away rather than staying pinned: `BoardArrangement.headsScroll`.
+    /// away rather than staying pinned (`BoardArrangement.headsScroll`), and
+    /// an iPad is no kanban (`BoardArrangement.resolve`).
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// Compact on a phone held sideways, and only there: it keeps the list,
     /// with nothing pinned above it. The one size class the board reads, and
     /// it is never asked about width (`BoardArrangement`).
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    /// Under it the kanban's cards change place at once (`MoveGate`). What
+    /// else moves here asks for itself (`.motion`).
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The scene's phase, read here to keep `livePhase` current, and by the
     /// needs-you bar as each pass draws it (`shownInFront`). Whether a block
@@ -268,7 +288,10 @@ struct BoardView: View {
         // Before anything this pass draws can be pressed.
         drawn.plan = plan
         drawn.scroller = scroller
-        let bar = store.connection == .boardGone ? nil : plan.needsYou?.face
+        let alarm = store.connection == .boardGone ? nil : plan.needsYou?.face
+        // On the kanban only while a blocked card cannot be read: either the
+        // reader can see the card, or the bar tells them about it.
+        let bar = plan.showsBar ? alarm : nil
         return reachingBar(VStack(spacing: 0) {
             if !plan.heads.isEmpty && store.connection != .boardGone
                 && !(plan.idle ? plan.idleHeadsScroll : plan.headsScroll) {
@@ -303,6 +326,12 @@ struct BoardView: View {
                         // sideways, which keeps its list.
                         .environment(\.subtaskSlots, plan.subtasks)
                         .environment(\.subtasksOpenScreen, plan.arrangement == .list)
+                        // The kanban's two card forms, and its flights, which
+                        // a tap on Focus asks about. Both are the same for
+                        // every card and constant between events, and off the
+                        // kanban they are their defaults.
+                        .environment(\.laneCard, plan.laneCard)
+                        .environment(\.cardFlights, plan.arrangement == .kanban ? flights : nil)
                 }
             }
             // The cards, after the bar for VoiceOver (`reachingBar`): one
@@ -319,6 +348,7 @@ struct BoardView: View {
                          lines: plan.compactHeight ? .one : plan.wide ? .oneOrTwo : .two,
                          beats: barBeats,
                          inFront: shownInFront,
+                         stage: plan.barStage,
                          onPress: barAction)
                 .equatable()
                 // Before the cards, though it is drawn below them.
@@ -337,7 +367,7 @@ struct BoardView: View {
                 StreakBar(streak: store.streak)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-        }, while: bar != nil)
+        }, while: alarm != nil)
         .settles(on: plan.shape)
         // A head gaining or losing a limit window, which changes its height:
         // it grows with the cards under it moving together, rather than
@@ -368,6 +398,19 @@ struct BoardView: View {
         .onChange(of: plan.subtasks, initial: true) { _, resolved in
             subtaskSlots = resolved
         }
+        // The kanban's columns, stored as the sides are and for the same
+        // reason, and what it was drawn with. Off the kanban neither changes.
+        .onChange(of: plan.places, initial: true) { _, resolved in
+            columnPlaces = resolved
+        }
+        .onChange(of: plan.gate, initial: true) { _, gate in
+            drawnGate = gate
+        }
+        // The store holds quiet frames back for the kanban's flights, and
+        // slows the demo to the kanban's pace, only while there is one.
+        .onChange(of: plan.arrangement == .kanban, initial: true) { _, isKanban in
+            store.kanbanShows(isKanban ? flights : nil)
+        }
     }
 
     /// The board as VoiceOver meets it: one container, its parts in the
@@ -378,19 +421,22 @@ struct BoardView: View {
     /// came after every label, card and subagent row, so a VoiceOver reader
     /// with twenty cards swiped through all of them to reach it. Where the
     /// heads lead the scroll they are the first rows of the cards'
-    /// container, and the bar is read before them.
+    /// container, and the bar is read before them. Where the kanban has no
+    /// bar to read, its first column is Needs you, whose heading says what is
+    /// blocked (`SpokenHeading`).
     ///
-    /// And while the bar shows, Magic Tap — VoiceOver's two-finger double
-    /// tap — presses it from anywhere on the board: the bar's card comes into
-    /// view, and VoiceOver lands on it. While it does not, nothing here
-    /// answers a Magic Tap, which goes on to the system as it always did, to
-    /// pause what is playing.
+    /// And while something is blocked, Magic Tap — VoiceOver's two-finger
+    /// double tap — does what a press of the bar does, from anywhere on the
+    /// board and whether or not the kanban is showing the bar: the next
+    /// blocked card comes into view, and VoiceOver lands on it. With nothing
+    /// blocked, nothing here answers a Magic Tap, which goes on to the system
+    /// as it always did, to pause what is playing.
     ///
-    /// The action is added or not on one value of one type, so the bar
-    /// arriving or leaving changes an accessibility property, never which
-    /// view the board is: an `if` around the board would have rebuilt it,
-    /// and its scroll position with it.
-    private func reachingBar<Board: View>(_ board: Board, while shows: Bool) -> some View {
+    /// The action is added or not on one value of one type, so a block
+    /// landing or the last one being answered changes an accessibility
+    /// property, never which view the board is: an `if` around the board
+    /// would have rebuilt it, and its scroll position with it.
+    private func reachingBar<Board: View>(_ board: Board, while blocked: Bool) -> some View {
         // The board's own place among its neighbours is the first, as it was.
         let contained = board.accessibilityElement(children: .contain).accessibilitySortPriority(0)
         // One action for the board's life, kept with what a press reads
@@ -399,13 +445,15 @@ struct BoardView: View {
         // which only arrivals, departures and blocks should touch. It keeps
         // the press, not the board (`BarPress`).
         if drawn.magicTap == nil { drawn.magicTap = { [press = barPress] in press() } }
-        return shows ? contained.accessibilityAction(.magicTap, drawn.magicTap ?? {}) : contained
+        return blocked ? contained.accessibilityAction(.magicTap, drawn.magicTap ?? {}) : contained
     }
 
-    /// Forgets every card's side, slots and open list, and where the bar had
-    /// got to, for a board that is no longer the one they were kept for.
+    /// Forgets every card's side, column, slots and open list, and where the
+    /// bar had got to, for a board that is no longer the one they were kept
+    /// for.
     private func startOver() {
         sides = CardSides().resolved(for: sections)
+        columnPlaces = ColumnPlaces()
         subtaskSlots = SubtaskSlots()
         expandedSubtasks = []
         barAfter = nil
@@ -513,15 +561,19 @@ struct BoardView: View {
     #if DEBUG
     /// AGSTATUS_SCROLL_TO=<folder> scrolls the board to that project's
     /// section, its label at the top, as a reader would: the sections below
-    /// the first screen can be captured. `none` is No project.
-    private func scrollForScreenshots(to project: String) {
+    /// the first screen can be captured. `none` is No project. The kanban has
+    /// no sections, and goes to the card with that id.
+    private func scrollForScreenshots(to place: String) {
         guard let plan = drawn.plan, let scroller = drawn.scroller else { return }
-        let key: ProjectKey = project == "none" ? .noProject : .folder(project)
-        guard let section = plan.sections.first(where: { $0.key == key }),
-              let first = section.sessions.first else { return }
+        let key: ProjectKey = place == "none" ? .noProject : .folder(place)
+        let section = plan.sections.first { $0.key == key }
         switch plan.arrangement {
-        case .list: scroller.scrollTo(first.id, anchor: .top)
-        case .stacked: scroller.scrollTo(section.id, anchor: .top)
+        case .list:
+            if let first = section?.sessions.first { scroller.scrollTo(first.id, anchor: .top) }
+        case .stacked:
+            if let section { scroller.scrollTo(section.id, anchor: .top) }
+        case .kanban:
+            scroller.scrollTo(JumpTarget.card(place), anchor: .top)
         }
     }
     #endif
@@ -561,13 +613,20 @@ struct BoardView: View {
         #endif
         let sections = sections
         let compactHeight = verticalSizeClass == .compact
-        let arrangement = BoardArrangement.resolve(width: width, minColumn: minColumn, compactHeight: compactHeight)
+        let arrangement = BoardArrangement.resolve(width: width, minColumn: minColumn, compactHeight: compactHeight,
+                                                   largeText: typeSize.isAccessibilitySize)
+        let isKanban = arrangement == .kanban
         let sides = sides.resolved(for: sections)
+        // Only the kanban has columns. Cards that change state while another
+        // arrangement is showing take their places when it is back.
+        let places = isKanban ? columnPlaces.resolved(for: store.sessions) : columnPlaces
         // Read so that layout changing the order cards are read in draws the
         // board again (`cardsMoved`); the edges themselves are not observed.
         _ = reorders
-        let order = ReadingOrder.make(sections, arrangement: arrangement, sides: sides, tops: cardTops.edges)
-        return BoardPlan(
+        let order = isKanban
+            ? places.reading(store.sessions)
+            : ReadingOrder.make(sections, arrangement: arrangement, sides: sides, tops: cardTops.edges)
+        var plan = BoardPlan(
             width: width,
             scale: minColumn / BoardArrangement.minColumn,
             heads: AgentSummary.make(sessions: store.sessions, usage: store.usage),
@@ -578,6 +637,8 @@ struct BoardView: View {
             largeText: typeSize.isAccessibilitySize,
             compactHeight: compactHeight,
             sides: sides,
+            places: places,
+            blocks: isKanban ? sight.blocks : nil,
             // Nothing opens in place under the phone's rules, whatever the
             // reader opened before the board narrowed — the flag is kept, and
             // a board that widens again finds the card still open.
@@ -587,6 +648,12 @@ struct BoardView: View {
             order: order,
             needsYou: NeedsYou.make(order: order, after: barAfter)
         )
+        if isKanban {
+            let gate = MoveGate(inFront: shownInFront, lists: store.listMoves, shape: plan.shape, still: reduceMotion)
+            plan.gate = gate
+            plan.moves = gate.moves(since: drawnGate)
+        }
+        return plan
     }
 
     // MARK: - Pinned
@@ -595,7 +662,8 @@ struct BoardView: View {
     /// bars always sat, while there is room to pin them
     /// (`BoardArrangement.headsScroll`). Otherwise they lead the scroll and
     /// nothing is pinned up here: the label of the section under you is, in
-    /// the list, and the alarm is the bar at the bottom.
+    /// the list, and the alarm is the bar at the bottom. The kanban's
+    /// headings stay too, with its cards (`kanbanBoard`).
     @ViewBuilder
     private func pinned(_ plan: BoardPlan) -> some View {
         if plan.idle {
@@ -626,6 +694,15 @@ struct BoardView: View {
                     .padding(.horizontal, Theme.Space.md)
                     .padding(.top, BoardArrangement.headsTop)
                     .padding(.bottom, 2)
+            case .kanban:
+                // One panel across all three columns, an agent to a row, for
+                // the strips' reason: agents side by side over the columns
+                // would read as their headings. Closer to the bar above than
+                // heads are, which is height for the cards.
+                LimitsPanel(heads: plan.heads, width: plan.width, scale: plan.scale, now: now)
+                    .equatable()
+                    .padding(.horizontal, Theme.Space.md)
+                    .padding(.top, Theme.Space.xxs)
             }
         }
     }
@@ -657,9 +734,9 @@ struct BoardView: View {
 
     // MARK: - Sessions
 
-    /// The cards, in whichever container the width calls for.
+    /// The cards, in whichever container the width and the text size call for.
     ///
-    /// Two containers, and they replace each other outright. A change of
+    /// Three containers, and they replace each other outright. A change of
     /// arrangement is never cross-faded: two boards drawn over one another for
     /// a third of a second is the overlapping-text defect `scrollChrome`
     /// already describes, at the size of the whole screen.
@@ -667,18 +744,23 @@ struct BoardView: View {
     private func sessionBoard(_ plan: BoardPlan) -> some View {
         switch plan.arrangement {
         case .list:
-            scrollChrome(sectionList(plan))
+            scrollChrome(sectionList(plan), movesOn: store.sessions.map(\.id))
                 .transition(.identity)
         case .stacked:
-            scrollChrome(stackedBoard(plan))
+            scrollChrome(stackedBoard(plan), movesOn: store.sessions.map(\.id))
+                .transition(.identity)
+        case .kanban:
+            kanbanBoard(plan)
                 .transition(.identity)
         }
     }
 
     /// What every container carries, whichever one is live: pull to refresh,
     /// the motion of a card arriving or leaving, and the push tip above the
-    /// bottom edge.
-    private func scrollChrome<Container: View>(_ container: Container) -> some View {
+    /// bottom edge. `order` is the cards' ids, in the order that motion is
+    /// for. The kanban passes none: its cards move by their own rule
+    /// (`MoveGate`), and this one reaches everything in the container.
+    private func scrollChrome<Container: View>(_ container: Container, movesOn order: [String]) -> some View {
         container
             .refreshable { await store.refresh() }
             // Keyed on the ORDER of cards, not their contents. Animating on
@@ -692,7 +774,7 @@ struct BoardView: View {
             // with its last, in that motion. The one move between sections, a
             // card leaving No project when its first folder arrives, changes
             // no order and so is drawn, not animated.
-            .motion(.snappy, value: store.sessions.map(\.id))
+            .motion(.snappy, value: order)
             .safeAreaInset(edge: .bottom) {
                 if showsPushTip {
                     pushTip
@@ -782,8 +864,9 @@ struct BoardView: View {
     }
 
     /// Projects stacked full width, cards two across inside each, under the
-    /// heads' strips: the wide board's one arrangement, whatever the number
-    /// of projects.
+    /// heads' strips: a wide board's arrangement at an accessibility text
+    /// size, whatever the number of projects. At the standard sizes it is a
+    /// kanban (`kanbanBoard`).
     ///
     /// Eager stacks, not lazy ones. A hosted board holds fifty cards at most,
     /// which is nothing to lay out — and a stack that knows every card's
@@ -832,6 +915,114 @@ struct BoardView: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .settles(on: plan.shape)
         }
+    }
+
+    /// Three columns by whose turn it is, under headings that stay: the
+    /// iPad's board (docs/design/ipad-kanban.md).
+    ///
+    /// One scroll view over one Layout, with every card in one flat ForEach
+    /// in the store's order, which a move never changes. So a card that
+    /// changes column is the same view, and all that changes is where
+    /// `CardColumns` puts it. A scroll view for each column would need a
+    /// second copy of a card in flight, and would clip it. It is eager, as
+    /// the stacked board is and for its reasons.
+    private func kanbanBoard(_ plan: BoardPlan) -> some View {
+        let counts = plan.counts
+        return VStack(spacing: 0) {
+            headings(plan, counts: counts)
+            scrollChrome(columns(plan, counts: counts), movesOn: [])
+        }
+    }
+
+    /// The headings the reader sees, fixed above the scroll, each as wide as
+    /// its column (`ColumnHeading`).
+    private func headings(_ plan: BoardPlan, counts: [LaneCount]) -> some View {
+        HStack(spacing: BoardArrangement.sectionGap) {
+            ForEach(counts, id: \.lane) { count in
+                ColumnHeading(count: count,
+                              width: plan.column,
+                              known: knowsEmpty,
+                              rolls: plan.moves,
+                              silent: silentCards,
+                              sight: sight)
+                    .equatable()
+            }
+        }
+        .padding(.horizontal, Theme.Space.md)
+        .padding(.top, ColumnHeading.top)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The cards in their columns, each column opening with the heading
+    /// VoiceOver reads, in the one scroll view.
+    private func columns(_ plan: BoardPlan, counts: [LaneCount]) -> some View {
+        let slots = plan.places.slots
+        let cards = CardColumns(track: plan.column,
+                                columnGap: BoardArrangement.sectionGap,
+                                cardGap: BoardArrangement.cardGap - Self.cardLead,
+                                lead: Self.cardLead,
+                                sight: sight,
+                                generation: plan.places.generation) {
+            ForEach(counts, id: \.lane) { count in
+                SpokenHeading(count: count,
+                              known: knowsEmpty,
+                              alarm: count.lane == .needsYou ? plan.needsYou?.face : nil,
+                              silent: silentCards,
+                              onShow: barAction)
+                    .equatable()
+                    .heads(count.lane)
+            }
+            ForEach(store.sessions) { session in
+                card(session)
+                    // Whatever moves the board in an update, a card it also
+                    // changes is never cross-faded from its old words to its
+                    // new. A move has its own mark (`travels`), but the
+                    // limits and the streak move the board too. Opening a
+                    // subagent list changes no session, and keeps its motion.
+                    .transaction(value: session) { $0.animation = nil }
+                    .travels(to: slots[session.id] ?? CardSlot(),
+                             lift: plan.places.lift(of: session.id),
+                             lead: Self.cardLead,
+                             id: .card(session.id))
+            }
+        }
+        let moving = cards
+            // What the cards' reading order is sorted in. A Layout is no
+            // container of its own, and inside a scroll view the priorities
+            // count for nothing without one.
+            .accessibilityElement(children: .contain)
+            .movesCards(when: plan.places.generation, moves: plan.moves, flights: flights)
+        let line = plan.laneCard.nameLine(scale: plan.scale)
+        // The window ends above the bar while it shows.
+        let band = plan.showsBar && plan.needsYou != nil ? 0 : NeedsYou.barHeight
+        // The board's one observer of where things are: the columns, which
+        // the scroll view moves as one piece (`CardSight`).
+        let seen = moving.onGeometryChange(for: CardSight.Reading.self) { [sight] columns in
+            sight.look(at: columns.bounds(of: .scrollView), line: line, band: band)
+        } action: { [sight] _ in
+            sight.recount()
+        }
+        return ScrollView {
+            seen
+                .padding(.horizontal, Theme.Space.md)
+                .padding(.bottom, Self.scrollBottom)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .settles(on: plan.shape)
+        }
+        // Another arrangement, or no cards: what comes back is looked at
+        // afresh, and until then the bar waits (`BoardPlan.barStage`).
+        .onDisappear { sight.forget() }
+    }
+
+    /// Whether an empty column means anything: on a live stream, or in the
+    /// demo. While the board reconnects nobody knows what it would hold.
+    private var knowsEmpty: Bool { store.connection == .live || store.isDemo }
+
+    /// What In progress's headings ask on their own clock (`SilentCards`),
+    /// of the board as it was last drawn. It keeps what it reads and not the
+    /// board, as a press of the bar does (`BarPress`).
+    private var silentCards: SilentCards {
+        SilentCards { [weak drawn] date in drawn?.plan?.silent(at: date) ?? 0 }
     }
 
     private static let scrollBottom: CGFloat = 18
@@ -933,9 +1124,11 @@ struct BoardView: View {
     /// Brings the card the bar names into view, rings it, and moves VoiceOver
     /// onto it; the bar then names the next blocked card (`BarPress`).
     ///
-    /// This is the other half of "a card keeps its place". A card that
-    /// becomes blocked is recoloured where it stands, which may be a screen
-    /// down, so the bar is the way to it.
+    /// This is the other half of "a card keeps its place". Where sections are
+    /// drawn, a card that becomes blocked is recoloured where it stands,
+    /// which may be a screen down, so the bar is the way to it. On the kanban
+    /// it goes to the top of Needs you, and the bar is the way back there for
+    /// a reader who has scrolled away.
     private func pressBar() { barPress() }
 
     /// A press of the bar, holding the parts of this board it touches.
@@ -974,8 +1167,9 @@ struct BoardView: View {
                 case .list:
                     // List rows answer to their session's own id.
                     scroller.scrollTo(target, anchor: BoardView.listAnchor)
-                case .stacked:
-                    // 8pt below what is pinned: the card's own lead (`cardStack`).
+                case .stacked, .kanban:
+                    // 8pt below what is pinned: the card's own lead
+                    // (`cardStack`, `travels`).
                     scroller.scrollTo(JumpTarget.card(target), anchor: .top)
                 }
                 jumped.wrappedValue = target
@@ -990,14 +1184,14 @@ struct BoardView: View {
         /// Moves VoiceOver to the card a press of the bar has just brought
         /// into view.
         ///
-        /// The wide board's stacks are eager, so every card already has its
-        /// element and the cursor is sent at once. The phone's List is lazy: a
-        /// row more than about a screen away has not been made when the jump
-        /// fires, and a request then has nothing to land on — and since the
-        /// focus state would already hold the target, setting it again later
-        /// would be no change at all. So unless the row is laid out, the
-        /// target waits with `landing`, and the row takes the cursor when the
-        /// scroll lays it out (`reportsLanding`).
+        /// The stacked board and the kanban are eager, so every card already
+        /// has its element and the cursor is sent at once. The phone's List
+        /// is lazy: a row more than about a screen away has not been made when
+        /// the jump fires, and a request then has nothing to land on — and
+        /// since the focus state would already hold the target, setting it
+        /// again later would be no change at all. So unless the row is laid
+        /// out, the target waits with `landing`, and the row takes the cursor
+        /// when the scroll lays it out (`reportsLanding`).
         private func moveVoiceOver(to target: JumpTarget, in plan: BoardPlan) {
             if plan.arrangement == .list && !landing.isLaidOut(target) {
                 landing.wait(for: target)
@@ -1081,12 +1275,20 @@ struct BoardView: View {
         let connection: SessionStore.Connection
         /// No cards at all, blocked or not.
         let empty: Bool
+        /// The kanban has no bar: every one of these can be read where it
+        /// stands.
+        let inView: Bool
+
+        /// What the bar shows of them, which is what its beat is measured
+        /// from (`noteBeat`).
+        var onBar: [String] { inView ? [] : ids }
     }
 
     private var blockedCards: BlockedCards {
         BlockedCards(ids: store.sessions.filter { $0.status == .blocked }.map(\.id),
                      connection: store.connection,
-                     empty: store.sessions.isEmpty)
+                     empty: store.sessions.isEmpty,
+                     inView: sight.blocks?.hidden.isEmpty ?? false)
     }
 
     /// How long a session whose block has been said goes unsaid if it blocks
@@ -1136,8 +1338,9 @@ struct BoardView: View {
 
     /// Says aloud that a card has just become blocked — an agent waiting on
     /// you, the board's main event. A sighted reader sees the needs-you bar
-    /// rise, or its count change. A reader with VoiceOver has only this,
-    /// unless push is on and its banner says it (`AppDelegate`).
+    /// rise, or its count change, or on the kanban the card cross to Needs
+    /// you. A reader with VoiceOver has only this, unless push is on and its
+    /// banner says it (`AppDelegate`).
     ///
     /// Speech nobody asked for has to be earned, so this is kept as rare as
     /// the state it reports, the rarest on the board. Only a block that
@@ -1265,12 +1468,19 @@ struct BoardView: View {
     /// Not the voice's silences: push on and VoiceOver off are no reason to
     /// keep the bar still. Its own are an app not in front, another screen or
     /// a sheet over the board, and Reduce Motion (`boardInFront`, `endBeat`).
-    /// It runs only when the blocked cards change, and costs nothing to the
-    /// hook events that do not change them.
+    /// It runs only when the blocked cards change, or on the kanban when the
+    /// bar comes or goes for them, and costs nothing to the hook events that
+    /// do neither.
+    ///
+    /// It goes by what the bar shows, which on the kanban is nothing while
+    /// every blocked card can be read (`BlockedCards.onBar`). So a block the
+    /// reader has just watched arrive is no news of the bar's, and one that
+    /// brings the bar out is its arrival and not a beat as well.
     private func noteBeat(_ blocks: NewBlocks?, from old: BlockedCards, to new: BlockedCards) {
         let clock = beat
         let gathered = clock.rule.gathering?.ids ?? []
-        guard clock.rule.note(old: old.ids, new: new.ids, news: blocks?.news ?? [], inFront: boardInFront,
+        let news = new.inView ? [] : blocks?.news ?? []
+        guard clock.rule.note(old: old.onBar, new: new.onBar, news: news, inFront: boardInFront,
                               at: Date()) else {
             let joined = (clock.rule.gathering?.ids ?? []).filter { !gathered.contains($0) }
             if !joined.isEmpty { traceBlocks("beat: \(joined) gathered with \(gathered)") }
@@ -1290,7 +1500,7 @@ struct BoardView: View {
         let clock = beat
         clock.wait = nil
         let gathered = clock.rule.gathering?.ids ?? []
-        let blocked = blockedCards.ids
+        let blocked = blockedCards.onBar
         guard let verdict = clock.rule.end(blocked: blocked, inFront: boardInFront && store.connection != .boardGone,
                                            moves: !UIAccessibility.isReduceMotionEnabled, at: Date()) else { return }
         traceBlocks("beat: \(gathered), \(blocked.count) blocked: \(verdict)")
@@ -1307,7 +1517,8 @@ struct BoardView: View {
 
     /// The same, as the pass being drawn sees it, on a board watching the
     /// stream: what the needs-you bar reads to come and go with motion or in
-    /// place (`NeedsYouSlot.inFront`). From the scene's phase as this pass
+    /// place (`NeedsYouSlot.inFront`), and the kanban's cards to change place
+    /// with it (`MoveGate.inFront`). From the scene's phase as this pass
     /// has it, not `livePhase`, which the phase's change handler brings up to
     /// date only after the pass that brought the new phase. And only while
     /// the stream is live, or the demo runs: in the background the app drops
@@ -1853,12 +2064,12 @@ struct BoardView: View {
 
 #if DEBUG
 /// What VoiceOver is offered on screen, written to the log: each element's
-/// label, value, traits, hint, Voice Control names and More Content, inside
-/// the containers that name them, with its frame. VoiceOver does not run in
-/// the Simulator, so this is how a debug build shows the headings, the "Plan
-/// limits" container, a card's label and the bar's. Where a jump sent the
-/// focus it cannot show: with no assistive technology running, an
-/// accessibility focus state keeps nothing.
+/// label, value, traits, hint, Voice Control names, More Content and named
+/// actions, inside the containers that name them, with its frame. VoiceOver
+/// does not run in the Simulator, so this is how a debug build shows the
+/// headings, the "Plan limits" container, a card's label and the bar's. Where
+/// a jump sent the focus it cannot show: with no assistive technology
+/// running, an accessibility focus state keeps nothing.
 ///
 /// SwiftUI builds the tree only for an app that accessibility has been
 /// switched on for: `xcrun simctl spawn <udid> defaults write
@@ -1893,6 +2104,9 @@ enum AccessibilityDump {
                let content = node.value(forKey: "accessibilityCustomContent") as? [AXCustomContent] {
                 let more = content.map { "\($0.label): \($0.value)" }
                 if !more.isEmpty { parts.append("more: \(more.joined(separator: "; "))") }
+            }
+            if let actions = node.accessibilityCustomActions, !actions.isEmpty {
+                parts.append("actions: \(actions.map(\.name).joined(separator: " / "))")
             }
             let frame = node.accessibilityFrame
             parts.append("@\(Int(frame.minX)),\(Int(frame.minY)) \(Int(frame.width))x\(Int(frame.height))")
@@ -2111,12 +2325,23 @@ private struct BoardPlan {
     /// A phone held sideways: the list, whatever the width.
     let compactHeight: Bool
     let sides: CardSides
+    /// The kanban's columns, resolved for this pass; off the kanban, as they
+    /// were.
+    let places: ColumnPlaces
+    /// The kanban's blocked cards that cannot be read; nil off the kanban,
+    /// and until its cards have been looked at (`CardSight`).
+    let blocks: CardSight.Blocks?
     /// Every card's subagent rows, resolved for this pass's slot count.
     let subtasks: SubtaskSlots
-    /// Every card as a reader meets it (`ReadingOrder`): what the bar walks.
+    /// Every card as a reader meets it (`ReadingOrder`, `ColumnPlaces`): what
+    /// the bar walks.
     let order: [Session]
     /// What the bar says and the card it brings; nil while nothing is blocked.
     let needsYou: NeedsYou?
+    /// How this pass stands, for the next to be weighed against, and whether
+    /// what it changes is drawn moving. Off the kanban, nothing and no.
+    var gate: MoveGate<Shape>?
+    var moves = false
 
     /// Whether the heads lead the scroll instead of being pinned. Never on an
     /// idle board, whose heads are all there is: where its pinned heads would
@@ -2160,6 +2385,54 @@ private struct BoardPlan {
     /// One side of a section's cards.
     var side: CGFloat { BoardArrangement.track(width: width, count: 2, gap: BoardArrangement.cardGap) }
 
+    /// One of the kanban's columns.
+    var column: CGFloat { Lane.column(in: width) }
+
+    /// The form the kanban's cards take in a column that wide at the reader's
+    /// text size; today's card on any other board.
+    var laneCard: LaneCard {
+        guard arrangement == .kanban else { return .none }
+        return .resolve(column: column, minColumn: BoardArrangement.minColumn * scale)
+    }
+
+    /// What the kanban's headings count, as of now. A column's cards are all
+    /// counted, whatever can be seen of them.
+    var counts: [LaneCount] {
+        let now = Date()
+        return LaneCount.make(order) { SessionCardView.isStale($0, at: now) }
+    }
+
+    /// How many cards have gone silent by `date` (`SilentCards`).
+    func silent(at date: Date) -> Int {
+        order.reduce(0) { $0 + (SessionCardView.isStale($1, at: date) ? 1 : 0) }
+    }
+
+    /// Whether the needs-you bar shows while something is blocked: always,
+    /// but on the kanban only once a blocked card is known not to be
+    /// readable.
+    var showsBar: Bool {
+        arrangement != .kanban || blocks?.hidden.isEmpty == false
+    }
+
+    /// What decides that, for the bar to tell its coming and going from a
+    /// change of it (`NeedsYouSlot.stage`).
+    var barStage: BarStage {
+        guard arrangement == .kanban else { return .always }
+        return blocks.map { .seen($0.cut) } ?? .unseen
+    }
+
+    /// When the needs-you bar shows.
+    enum BarStage: Hashable {
+        /// Whenever something is blocked: every board but the kanban.
+        case always
+        /// Not yet. The kanban has just appeared, and its cards have not been
+        /// looked at.
+        case unseen
+        /// While a blocked card on the kanban, cut as it was when they were
+        /// last looked at, cannot be read.
+        case seen(CardSight.Cut)
+    }
+
     /// Whether each card is a whole column wide at the reader's text size. At
     /// an accessibility size that decides whether a card keeps its rail
     /// beside its text (SessionCardView's `stacked`).
@@ -2169,10 +2442,11 @@ private struct BoardPlan {
     }
 
     /// The board's shape. A change of it is drawn, not animated — see
-    /// `settles(on:)`.
+    /// `settles(on:)` and `MoveGate`.
     var shape: Shape {
-        Shape(arrangement: arrangement, idle: idle, headsScroll: headsScroll || idleHeadsScroll,
-              agents: heads.map(\.source))
+        let isKanban = arrangement == .kanban
+        return Shape(arrangement: arrangement, idle: idle, headsScroll: headsScroll || idleHeadsScroll,
+                     agents: heads.map(\.source), column: isKanban ? column : 0, scale: isKanban ? scale : 1)
     }
 
     struct Shape: Hashable {
@@ -2189,6 +2463,13 @@ private struct BoardPlan {
         /// every head's width where they stand two across, and the pinned
         /// area's height.
         let agents: [String]
+        /// On the kanban, the width of a column and the size of its text.
+        /// The board turned, its window resized or the text size changed cuts
+        /// every card again, and a card that changes column in that update is
+        /// not one card's news. Constant on every other board, whose shape
+        /// changes when it always did.
+        let column: CGFloat
+        let scale: CGFloat
     }
 }
 
@@ -2439,6 +2720,15 @@ private extension View {
 /// Its one other motion is its beat (`beats`), which is drawn, never a
 /// transition.
 ///
+/// On the kanban it also comes when a blocked card scrolls out of view, or is
+/// pushed out, and goes when every one can be read again
+/// (`BoardPlan.showsBar`). That is the same coming and going. But what decides
+/// it can change by itself (`stage`): when the board becomes a kanban or
+/// stops being one, when the kanban's cards are first looked at, and when the
+/// board is turned, resized or given another text size. A block that was
+/// standing all along may then bring the bar or send it away, and that is no
+/// news, so it comes or goes in place.
+///
 /// Both run only in front of the reader (`inFront`). A first block that
 /// lands while another screen or a sheet is over the board, or the app is
 /// not active, puts the bar in its place at once, and the last block
@@ -2493,12 +2783,18 @@ private struct NeedsYouSlot: View, Equatable {
     /// (`BoardView.shownInFront`). Out of sight the bar comes and goes in
     /// place.
     let inFront: Bool
+    /// What decides whether the bar shows. Only an iPad's ever changes, so it
+    /// costs a phone nothing.
+    let stage: BoardPlan.BarStage
     let onPress: BoardAction<Void>
 
     /// `inFront` as the last update left it. A face that changes in the very
     /// update that brings the board back in front, as the snapshot of a
     /// reconnect does, changed while the reader was not watching.
     @State private var stood = false
+    /// `stage` as the last update left it: a face that changes with it comes
+    /// or goes in place.
+    @State private var stoodAt: BoardPlan.BarStage?
     /// The face the bar showed last: what it draws while it leaves. Nil once
     /// it has gone.
     @State private var last: NeedsYou.Face?
@@ -2514,16 +2810,16 @@ private struct NeedsYouSlot: View, Equatable {
     /// keeps for itself is its own business.
     static func == (lhs: NeedsYouSlot, rhs: NeedsYouSlot) -> Bool {
         lhs.face == rhs.face && lhs.lines == rhs.lines && lhs.beats == rhs.beats && lhs.inFront == rhs.inFront
-            && lhs.onPress == rhs.onPress
+            && lhs.stage == rhs.stage && lhs.onPress == rhs.onPress
     }
 
     var body: some View {
         let leaving = face == nil
         // Whether its coming and going is drawn: in front of the reader since
-        // before this update, and not under Reduce Motion. Read as the face
-        // changes, so a block or an answer is drawn as the board stood when
-        // it landed.
-        let drawn = inFront && stood && !reduceMotion
+        // before this update, with what decides it unchanged, and not under
+        // Reduce Motion. Read as the face changes, so a block or an answer is
+        // drawn as the board stood when it landed.
+        let drawn = inFront && stood && stage == stoodAt && !reduceMotion
         VStack(spacing: 0) {
             if let shown = face ?? (reduceMotion ? nil : last) {
                 NeedsYouBar(face: shown, lines: lines, beats: beats, onPress: onPress)
@@ -2547,6 +2843,7 @@ private struct NeedsYouSlot: View, Equatable {
         .allowsHitTesting(!leaving)
         .accessibilityHidden(leaving)
         .onChange(of: inFront, initial: true) { _, now in stood = now }
+        .onChange(of: stage, initial: true) { _, now in stoodAt = now }
         .onChange(of: face, initial: true) { old, new in
             if new != nil {
                 if old == nil && last != nil {
@@ -2696,7 +2993,7 @@ private struct NeedsYouBar: View {
             }
             .padding(.horizontal, Theme.Space.md)
             .padding(.vertical, Theme.Space.xs)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: NeedsYou.barHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(NeedsYouStyle(beats: beats))

@@ -383,3 +383,501 @@ struct HiddenCards: Equatable, Sendable {
         return edges
     }
 }
+
+// MARK: - Checks
+
+#if DEBUG
+extension Lane {
+    /// The kanban's rules, checked with the rest of the board's
+    /// (`BoardArrangement.verify`) and for the same reason: a capture shows
+    /// one board at one moment, and these are about what a frame, a list or a
+    /// point of scrolling does to the cards that stay.
+    static func verify() {
+        verifyColumns()
+        verifyStates()
+        verifyPlaces()
+        verifyLists()
+        verifyReading()
+        verifyCounts()
+        verifyHidden()
+        verifyGate()
+    }
+
+    private static func card(_ id: String, _ status: AgentStatus = .coding, in folder: String = "api",
+                             at updated: Int64 = 0, created: Int64 = 0) -> Session {
+        Session(id: id, name: id, status: status, message: "", project: folder, homeProject: folder,
+                createdAt: created, updatedAt: updated)
+    }
+
+    private static func working(_ id: String, _ state: SubtaskState, status: AgentStatus) -> Session {
+        var session = card(id, status)
+        session.subtasks = Subtasks(items: [Subtask(id: "s", n: 1, label: "s", state: state, activity: "")],
+                                    done: 0, turnEnded: true)
+        return session
+    }
+
+    /// The columns' width, and the form of card each one takes.
+    private static func verifyColumns() {
+        // The four boards the design was drawn on, at the default size.
+        let boards: [(width: CGFloat, column: CGFloat, card: LaneCard)] = [
+            (1162, 371.3, .wide), (802, 251.3, .narrow), (1344, 432, .wide), (1000, 317.3, .narrow),
+        ]
+        for board in boards {
+            assert(abs(column(in: board.width) - board.column) < 0.05, "a column of a board \(board.width) wide")
+            assert(LaneCard.resolve(column: column(in: board.width), minColumn: BoardArrangement.minColumn)
+                   == board.card, "and its card")
+        }
+        // Three of them and the gaps between are the board, at every width
+        // that makes one.
+        for width in stride(from: CGFloat(704), through: 1400, by: 1) {
+            assert(BoardArrangement.resolve(width: width) == .kanban, "\(width) is a kanban")
+            assert(abs(3 * column(in: width) + 2 * BoardArrangement.sectionGap - width) < 0.001, "filled at \(width)")
+        }
+        // Wide from exactly the scaled column: an 11-inch iPad on its side
+        // only up to the default size, and a 13-inch up to xxL.
+        func form(_ width: CGFloat, title3 points: CGFloat) -> LaneCard {
+            .resolve(column: column(in: width), minColumn: BoardArrangement.minColumn * points / 20)
+        }
+        assert(form(1162, title3: 20) == .wide && form(1162, title3: 22) == .narrow, "11 inches at xL")
+        assert(form(1344, title3: 24) == .wide && form(1344, title3: 26) == .narrow, "13 inches at xxxL")
+        assert(LaneCard.resolve(column: 340, minColumn: 340) == .wide
+               && LaneCard.resolve(column: 339.9, minColumn: 340) == .narrow, "the line itself")
+
+        // The line that has to be in view: the name's first.
+        assert(LaneCard.wide.nameLine(scale: 1) == Span(top: 8, bottom: 33), "under a wide card's padding")
+        assert(LaneCard.narrow.nameLine(scale: 1) == Span(top: 26, bottom: 51), "under a narrow card's state line")
+        assert(LaneCard.narrow.nameLine(scale: 1.3).bottom > 51, "and it grows with the text")
+    }
+
+    /// Which column a card is in: by what it wears, every reading once.
+    private static func verifyStates() {
+        let lanes: [DisplayStatus: Lane] = [
+            .blocked: .needsYou, .planning: .inProgress, .coding: .inProgress, .testing: .inProgress,
+            .working: .inProgress, .done: .done, .idle: .done,
+        ]
+        for status in DisplayStatus.allCases {
+            assert(Lane(status) == lanes[status], "\(status)")
+        }
+        assert(Lane.allCases.map(\.rawValue) == [0, 1, 2], "left to right")
+        // WORKING is at work whatever state its subagents lend the card, and
+        // a block outranks it.
+        for state in [SubtaskState.planning, .coding, .testing] {
+            for status in [AgentStatus.planning, .coding, .testing, .done, .idle] {
+                assert(working("w", state, status: status).lane == .inProgress, "WORKING, \(state), sent as \(status)")
+            }
+            assert(working("w", state, status: .blocked).lane == .needsYou, "blocked while WORKING")
+        }
+        // With nothing left running it is whatever the parent is: the report
+        // it reads its results with, and then done.
+        assert(working("w", .failed, status: .planning).lane == .inProgress
+               && working("w", .failed, status: .done).lane == .done, "after WORKING")
+        // A state this build does not know decodes as idle, which has a place.
+        let unknown = try? JSONDecoder().decode(Session.self, from: Data(#"{"id":"u","status":"dreaming"}"#.utf8))
+        assert(unknown?.lane == .done, "an unknown state waits below done")
+        // How long a card has been silent is no part of it.
+        assert(card("old", .coding, at: 1).lane == card("new", .coding, at: Int64.max / 2).lane, "stale or not")
+    }
+
+    /// The order of each column, through frames.
+    private static func verifyPlaces() {
+        var board: [Session] = []
+        var places = ColumnPlaces()
+        // One update of the board: resolved, then resolved again as the view
+        // does once it has stored the answer, which must change nothing.
+        func draw() {
+            places = places.resolved(for: board)
+            assert(places.resolved(for: board) == places, "resolving the answer gives the answer")
+            let placed = places.columns.joined()
+            assert(placed.count == board.count && Set(placed) == Set(board.map(\.id)), "every card in one place")
+        }
+        func frame(_ id: String, _ status: AgentStatus, at updated: Int64) {
+            guard let index = board.firstIndex(where: { $0.id == id }) else { return }
+            board[index].status = status
+            board[index].updatedAt = updated
+        }
+
+        // A first fill: by last report in Needs you and Done, the newest on
+        // top and level ones in the store's order, with idle last however
+        // lately it reported; in progress by project, then in the store's
+        // order, whatever anybody last said.
+        board = [card("i1", .idle, at: 99), card("w1", .coding, in: "web", at: 50), card("b1", .blocked, at: 20),
+                 card("d1", .done, at: 30), card("a1", .testing, at: 10), card("n1", .planning, in: "", at: 60),
+                 card("b2", .blocked, in: "web", at: 40), card("d2", .done, at: 70), card("a2", .coding, at: 90),
+                 card("d3", .done, at: 30), card("i2", .idle, at: 98), card("w2", .coding, in: "Web", at: 1)]
+        draw()
+        assert(places.columns == [["b2", "b1"], ["a1", "a2", "w2", "w1", "n1"], ["d2", "d1", "d3", "i1", "i2"]],
+               "a first fill")
+        assert(board.allSatisfy { places.lift(of: $0.id) == 0 } && places.generation == 1, "which lifts no card")
+        assert(places.slots["w2"] == CardSlot(column: 1, rank: 2) && places.slots["i2"] == CardSlot(column: 2, rank: 4)
+               && places.slots.count == board.count, "slots")
+
+        // What most frames bring moves nothing, on any card: a message, a
+        // time, a token figure, a cd, a new phase, subagents, WORKING.
+        let resting = places
+        for index in board.indices {
+            let before = board[index]
+            board[index].message = "Editing src/auth/token.ts"
+            board[index].updatedAt = 10_000
+            board[index].tokens = 48_200
+            // But for the card with no folder yet, whose first files it.
+            if !before.homeProject.isEmpty { board[index].project = "src" }
+            assert(places.resolved(for: board) == resting, "a report from \(before.id)")
+            if before.lane == .inProgress {
+                for phase in [AgentStatus.planning, .coding, .testing] {
+                    board[index].status = phase
+                    assert(places.resolved(for: board) == resting, "\(before.id) goes on to \(phase)")
+                }
+                board[index].subtasks = working("", .coding, status: .coding).subtasks
+                assert(board[index].displayStatus == .working && places.resolved(for: board) == resting,
+                       "\(before.id) is WORKING")
+            }
+            board[index] = before
+        }
+
+        // A block goes to the top of Needs you and nothing else is
+        // reordered. It is drawn over every other card.
+        frame("w2", .blocked, at: 100)
+        draw()
+        assert(places.columns == [["w2", "b2", "b1"], ["a1", "a2", "w1", "n1"], ["d2", "d1", "d3", "i1", "i2"]],
+               "a block")
+        assert(places.generation == 2 && places.lift(of: "w2") > 0, "a move")
+        assert(board.allSatisfy { $0.id == "w2" || places.lift(of: $0.id) == 0 }, "one card's")
+        // Answered, it is back where it was.
+        frame("w2", .coding, at: 110)
+        draw()
+        assert(places.columns[1] == ["a1", "a2", "w2", "w1", "n1"], "back in its place")
+        // A finish lands on top of Done, and over the last card to move.
+        let lifted = places.lift(of: "w2")
+        frame("n1", .done, at: 120)
+        draw()
+        assert(places.columns[2] == ["n1", "d2", "d1", "d3", "i1", "i2"] && places.lift(of: "n1") > lifted,
+               "a finish")
+        // A move the server's sweep makes carries a time long gone, and
+        // still has only just come.
+        frame("a1", .done, at: 11)
+        draw()
+        assert(places.columns[2].first == "a1", "an old time, the latest arrival")
+        // Two in one update: one generation, the newer report on top.
+        let before = places.generation
+        frame("w1", .done, at: 200)
+        frame("a2", .done, at: 210)
+        draw()
+        assert(places.columns == [["b2", "b1"], ["w2"], ["a2", "w1", "a1", "n1", "d2", "d1", "d3", "i1", "i2"]]
+               && places.generation == before + 1, "two at once")
+        // There and back before the board is drawn is nothing at all.
+        let still = places
+        frame("b1", .coding, at: 220)
+        frame("b1", .blocked, at: 221)
+        draw()
+        assert(places == still, "there and back between two updates")
+
+        // Done to idle goes below every done card and above the cards that
+        // were idle already; back again it is the latest to finish. Neither
+        // changes column, so neither is lifted again.
+        let lift = places.lift(of: "n1")
+        frame("n1", .idle, at: 230)
+        draw()
+        assert(places.columns[2] == ["a2", "w1", "a1", "d2", "d1", "d3", "n1", "i1", "i2"], "idle, below done")
+        frame("n1", .done, at: 240)
+        draw()
+        assert(places.columns[2] == ["n1", "a2", "w1", "a1", "d2", "d1", "d3", "i1", "i2"], "and done again")
+        assert(places.lift(of: "n1") == lift, "with no lift for either")
+
+        // A new session joins its project in progress where the store put
+        // it, on top, and the top of the other two. It fades in under them.
+        let count = places.generation
+        board.insert(card("w3", .planning, in: "web", at: 250), at: 0)
+        board.insert(card("z1", .coding, in: "api", at: 251), at: 0)
+        board.insert(card("b3", .blocked, at: 252), at: 0)
+        draw()
+        assert(places.columns[0] == ["b3", "b2", "b1"] && places.columns[1] == ["z1", "w2", "w3"],
+               "new sessions")
+        assert(["w3", "z1", "b3"].allSatisfy { places.lift(of: $0) == 0 } && places.generation == count + 1,
+               "which are not lifted")
+        // Out of No project when its first folder arrives: in progress it
+        // goes to its project. That is a change of order like any other.
+        board.insert(card("y1", .coding, in: "", at: 260), at: 0)
+        draw()
+        assert(places.columns[1] == ["z1", "w2", "w3", "y1"], "No project is last")
+        board[0].homeProject = "docs"
+        let filed = places.generation
+        draw()
+        assert(places.columns[1] == ["z1", "y1", "w2", "w3"] && places.generation == filed + 1, "filed under docs")
+
+        // Every card gone, and the board empty.
+        board = []
+        draw()
+        assert(places.columns == [[], [], []] && places.slots.isEmpty, "an empty board")
+    }
+
+    /// The order of each column through cards that leave and come back, and
+    /// which lists the store counts (`SessionStore.movesCards`).
+    private static func verifyLists() {
+        let board = [card("a", .coding, at: 1), card("b", .blocked, at: 2), card("c", .blocked, at: 3),
+                     card("d", .done, at: 4), card("e", .done, at: 5), card("f", .coding, at: 6)]
+        func moves(_ new: [Session]) -> Bool { SessionStore.movesCards(from: board, to: new) }
+        var places = ColumnPlaces().resolved(for: board)
+        // "b" is answered and blocked again, so that it has been lifted.
+        var answered = board
+        answered[1].status = .coding
+        places = places.resolved(for: answered).resolved(for: board)
+        assert(places.columns == [["b", "c"], ["a", "f"], ["e", "d"]] && places.lift(of: "b") > 0, "lifted")
+
+        // A dismissed card that the server refuses comes back to its place,
+        // from whichever column, and lifts over nothing: it is a card that
+        // was not there. The cards that stayed have not moved.
+        for left in board {
+            let without = board.filter { $0.id != left.id }
+            let gone = places.resolved(for: without)
+            assert(gone.columns == places.columns.map { $0.filter { $0 != left.id } }, "\(left.id) leaves")
+            let back = gone.resolved(for: board)
+            assert(back.columns == places.columns && back.lift(of: left.id) == 0, "\(left.id) is put back")
+            assert(back.generation == places.generation + 2, "each a change of order")
+            // The store counts the putting back; a dismissal goes round it.
+            assert(SessionStore.movesCards(from: without, to: board) && moves(without), "both change the columns")
+        }
+        // One dismissed there, that then posts again, is another session
+        // under the same id: the latest to arrive, and not lifted.
+        let gone = places.resolved(for: board.filter { $0.id != "c" })
+        var anew = board
+        anew[2].createdAt = 70
+        let again = gone.resolved(for: anew)
+        assert(again.columns[0] == ["c", "b"] && again.lift(of: "c") == 0, "a session made anew is an arrival")
+        assert(moves(anew), "and a list that brings one moves it")
+        // So is one that comes back in another column.
+        var elsewhere = board
+        elsewhere[2].status = .done
+        let returned = gone.resolved(for: elsewhere)
+        assert(returned.columns[2] == ["c", "e", "d"] && returned.lift(of: "c") == 0, "not a move from anywhere")
+
+        // A list that changes nothing about where cards stand does not
+        // count, whatever else it brings.
+        var fetched = board
+        for index in fetched.indices {
+            fetched[index].message = "Editing src/auth/token.ts"
+            fetched[index].updatedAt += 1_000
+            fetched[index].tokens = 48_200
+            fetched[index].project = "src"
+        }
+        fetched[0].status = .testing
+        assert(!moves(board) && !moves(fetched), "a list that moves no card")
+        assert(places.resolved(for: fetched) == places, "which the columns agree with")
+        // One that moves, brings, takes or files a card does.
+        var filed = board
+        filed[0].homeProject = "web"
+        var rested = board
+        rested[4].status = .idle
+        var finished = board
+        finished[0].status = .done
+        for (list, why) in [(finished, "a missed move"), (rested, "done to idle"), (filed, "another project"),
+                            ([card("new", .coding, at: 9)] + board, "a new card"),
+                            (board.filter { $0.id != "a" } + [card("new", .coding)], "one for another"),
+                            ([], "a cleared board")] {
+            assert(moves(list), why)
+            assert(places.resolved(for: list).generation == places.generation + 1, "\(why), which the columns agree with")
+        }
+        // Several missed moves land with the newest report on top.
+        var missed = board
+        missed[0].status = .done
+        missed[0].updatedAt = 80
+        missed[5].status = .done
+        missed[5].updatedAt = 90
+        assert(places.resolved(for: missed).columns[2] == ["f", "a", "e", "d"], "in the order they reported")
+
+        // Another board is a first fill again, however many arrivals the
+        // last one had.
+        assert(ColumnPlaces().resolved(for: board).columns == [["c", "b"], ["a", "f"], ["e", "d"]], "started over")
+    }
+
+    /// The order VoiceOver reads the columns in, and the order the bar walks.
+    private static func verifyReading() {
+        let states: [AgentStatus] = [.blocked, .coding, .done, .planning, .idle, .testing]
+        let board = (0..<50).map { card("c\($0)", states[$0 % states.count], in: "p\($0 % 7)", at: Int64($0)) }
+        let places = ColumnPlaces().resolved(for: board)
+        // One column at a time, its heading and then its cards from the top,
+        // each with a priority below the last and no two alike.
+        var slots: [CardSlot] = []
+        for lane in Lane.allCases {
+            slots.append(.head(of: lane))
+            slots += places.columns[lane.rawValue].compactMap { places.slots[$0] }
+        }
+        assert(slots.count == 53 && slots.filter(\.isHead).count == 3, "three headings and every card")
+        let priorities = slots.map(\.readingPriority)
+        assert(zip(priorities, priorities.dropFirst()).allSatisfy { $0 > $1 }, "read in this order")
+        // A move changes the priorities of its two columns and no others.
+        var moved = board
+        moved[1].status = .done
+        let after = places.resolved(for: moved)
+        assert(places.columns[0].allSatisfy { after.slots[$0] == places.slots[$0] }, "Needs you reads as it did")
+
+        // The bar walks what is read, so it goes down Needs you and round,
+        // and a jump goes to the card it names.
+        let order = places.reading(board)
+        assert(order.map(\.id) == Array(places.columns.joined()), "the same order")
+        var walked: [String] = []
+        for _ in places.columns[0] {
+            guard let bar = NeedsYou.make(order: order, after: walked.last) else { break }
+            assert(bar.face.count == places.columns[0].count && bar.face.next == !walked.isEmpty, "count and verb")
+            walked.append(bar.target)
+        }
+        assert(walked == places.columns[0], "the bar walks Needs you from the top")
+        assert(NeedsYou.make(order: order, after: walked.last)?.target == walked.first, "and round to it")
+        assert(places.slots[walked[0]] == CardSlot(column: 0, rank: 0), "the first is where a new block lands")
+        assert(Set(board.map { JumpTarget.card($0.id) }).count == board.count, "each a target of its own")
+        // Height has no part in it: a block on the tallest card is still the
+        // first in its column.
+        var tall = board
+        tall[49].status = .blocked
+        tall[49].subtasks = working("", .blocked, status: .blocked).subtasks
+        assert(NeedsYou.make(order: places.resolved(for: tall).reading(tall), after: nil)?.target == "c49",
+               "the latest block is named first")
+    }
+
+    /// What the headings say, and which frames are none of their news.
+    private static func verifyCounts() {
+        func counts(_ board: [Session], silent: Set<String> = []) -> [LaneCount] {
+            LaneCount.make(board) { silent.contains($0.id) }
+        }
+        let board = [card("b1", .blocked), card("a1"), card("a2", .testing), card("a3", .planning),
+                     card("d1", .done), card("i1", .idle)]
+        let quiet = counts(board, silent: ["a2"])
+        assert(quiet.map(\.lane) == Lane.allCases && quiet.map(\.cards) == [1, 3, 2], "every card in its column")
+        assert(quiet.map(\.counted) == [1, 2, 1], "only what each title is true of")
+        assert(quiet.map(\.named) == [nil, "1 no update", "1 idle"], "and the rest named")
+        // A column of nothing else has no count.
+        assert(counts([card("a1")], silent: ["a1"])[1].counted == 0
+               && counts([card("a1")], silent: ["a1"])[1].named == "1 no update", "every one of them silent")
+        assert(counts([card("i1", .idle)])[2].counted == 0 && counts([])[0].counted == 0, "and idle, and none")
+        assert(quiet[1].with(silent: 0).counted == 3 && quiet[1].with(silent: 0).named == nil, "its clock's word")
+
+        // What VoiceOver hears. While something is blocked, Needs you says
+        // what, as the bar does; a board that cannot know an empty column is
+        // empty says only its title.
+        func spoken(_ count: LaneCount, known: Bool = true, alarm: NeedsYou.Face? = nil) -> String {
+            count.spoken(known: known, alarm: alarm)
+        }
+        assert(spoken(quiet[1]) == "In progress, 2, 1 with no update" && spoken(quiet[2]) == "Done, 1, 1 idle",
+               "the counts in words")
+        assert(spoken(counts([card("i1", .idle)])[2]) == "Done, 1 idle", "nothing but idle")
+        let face = NeedsYou.Face(count: 2, name: "Fix the login redirect", place: "in acme-api", next: false)
+        assert(spoken(quiet[0], alarm: face) == "Needs you, 2 blocked: Fix the login redirect, in acme-api",
+               "what is blocked")
+        assert(spoken(counts([])[0]) == "Needs you, none" && spoken(counts([])[0], known: false) == "Needs you"
+               && spoken(counts([])[1]) == "In progress, none", "an empty column, known and not")
+
+        // A heading's count is the same after a report from any card, a cd
+        // or a new phase, so none of them runs it, and nor does the board
+        // turning over a column's order.
+        for index in board.indices {
+            var messaged = board
+            messaged[index].message = "Editing src/auth/token.ts"
+            messaged[index].updatedAt += 60_000
+            messaged[index].tokens = 48_200
+            messaged[index].project = "src"
+            if messaged[index].lane == .inProgress { messaged[index].status = .coding }
+            assert(counts(messaged, silent: ["a2"]) == quiet, "a report from \(board[index].id)")
+        }
+        assert(counts(Array(board.reversed()), silent: ["a2"]) == quiet, "an order is no news")
+        // A move is its two columns' news and not the third's. A card that
+        // speaks again is its own column's.
+        var moved = board
+        moved[1].status = .done
+        let after = counts(moved, silent: ["a2"])
+        assert(after[0] == quiet[0] && after[1] != quiet[1] && after[2] != quiet[2], "a finish")
+        let heard = counts(board)
+        assert(heard[0] == quiet[0] && heard[1] != quiet[1] && heard[2] == quiet[2], "a silent card speaks")
+    }
+
+    /// Which cards cannot be read, and that the bar cannot change whether it
+    /// is needed.
+    private static func verifyHidden() {
+        let line = LaneCard.wide.nameLine(scale: 1)
+        func edges(_ top: CGFloat, window: Span) -> HiddenCards.Edges {
+            HiddenCards(tops: [[], [top], []], line: line, window: window, band: 44).columns[1]
+        }
+        let above = HiddenCards.Edges(above: 1, below: 0), below = HiddenCards.Edges(above: 0, below: 1)
+        // The whole first line of the name: from 8 to 33 in a wide card.
+        let window = Span(top: 100, bottom: 700)
+        assert(edges(92, window: window).isEmpty && edges(91, window: window) == above, "cut by the rule")
+        assert(edges(667, window: window).isEmpty && edges(668, window: window) == below, "cut by the fold")
+        assert(edges(91.6, window: window).isEmpty && edges(667.4, window: window).isEmpty, "but for rounding")
+        assert(edges(-500, window: window) == above && edges(9_000, window: window) == below, "out of sight")
+        // A jump leaves a card 8pt down, where it can be read.
+        assert(edges(108, window: window).isEmpty, "where a jump leaves it")
+
+        // Counted by column, and said at the heading's end.
+        let hidden = HiddenCards(tops: [[8], [8, 120, 240, 360], [8, 700, 800, 900]], line: line,
+                                 window: Span(top: 130, bottom: 730), band: 44)
+        assert(hidden.columns == [above, HiddenCards.Edges(above: 2, below: 0),
+                                  HiddenCards.Edges(above: 1, below: 3)], "each column's own")
+        assert(hidden.columns.map(\.note) == ["1 above", "2 above", "1 above · 3 below"], "in words")
+        assert(below.note == "1 below" && HiddenCards.Edges().note == nil && HiddenCards.Edges().isEmpty, "or none")
+        assert(hidden.blocked == above, "the blocked cards are Needs you's")
+        assert(HiddenCards(tops: [], line: line, window: window, band: 44).blocked.isEmpty, "no columns yet")
+
+        // The band the bar would cover counts as below for a blocked card
+        // and for no other: the reader can see one there until the bar comes.
+        let inBand = HiddenCards(tops: [[640], [640], []], line: line, window: window, band: 44)
+        assert(inBand.blocked == below && inBand.columns[0].isEmpty && inBand.columns[1].isEmpty, "in the band")
+        // So whatever is scrolled where, what the blocked cards need is the
+        // same with the bar away, the window whole and its band counted, as
+        // with the bar there and the window ending above it.
+        let bar = NeedsYou.barHeight
+        for form in [LaneCard.wide, .narrow] {
+            let line = form.nameLine(scale: 1.1)
+            let tops: [[CGFloat]] = [[8, 119.25, 230.5, 341.75, 453, 564.5, 676, 787.5], [], []]
+            for offset in stride(from: CGFloat(0), through: 900, by: 0.5) {
+                let away = HiddenCards(tops: tops, line: line, window: Span(top: offset, bottom: offset + 553.5),
+                                       band: bar)
+                let there = HiddenCards(tops: tops, line: line,
+                                        window: Span(top: offset, bottom: offset + 553.5 - bar), band: 0)
+                assert(away.blocked == there.blocked, "the bar changed whether it is needed, scrolled \(offset)")
+            }
+        }
+    }
+
+    /// Which changes move, and which are drawn at once.
+    private static func verifyGate() {
+        func gate(inFront: Bool = true, lists: Int = 0, shape: Int = 0, still: Bool = false) -> MoveGate<Int> {
+            MoveGate(inFront: inFront, lists: lists, shape: shape, still: still)
+        }
+        // A board, pass by pass: `draw` is a pass and whether what it changes
+        // moves, and the board keeps its gate afterwards, as it does in
+        // onChange.
+        var last: MoveGate<Int>?
+        func draw(_ gate: MoveGate<Int>) -> Bool {
+            defer { last = gate }
+            return gate.moves(since: last)
+        }
+        // A launch, with the cards seeded and the stream live in its first
+        // pass; a frame of the stream or a tick of the demo after it moves.
+        assert(!draw(gate()) && draw(gate()) && draw(gate()), "a launch, then live frames")
+        // A reconnect: the stream is down, and the snapshot that brings the
+        // cards brings it back in the same update. A frame after that moves.
+        assert(!draw(gate(inFront: false)), "nothing moves while the stream is down")
+        assert(!draw(gate(lists: 1)) && draw(gate(lists: 1)), "a reconnect, then a live frame")
+        // With nothing changed by its list it is the same: the board was away.
+        assert(!draw(gate(inFront: false, lists: 1)) && !draw(gate(lists: 1)) && draw(gate(lists: 1)),
+               "a reconnect that missed nothing")
+        // Another screen, a sheet, or the app not in front: not while it is
+        // there, nor in the update that brings the reader back.
+        assert(!draw(gate(inFront: false, lists: 1)) && !draw(gate(inFront: false, lists: 1)), "under a screen")
+        assert(!draw(gate(lists: 1)) && draw(gate(lists: 1)), "and on the way back")
+        // A pull to refresh, or a card put back, on a live stream. A frame in
+        // the same update is drawn with it, and the next one moves. A list
+        // that moved no card is not counted, so it holds nothing back.
+        assert(!draw(gate(lists: 2)) && draw(gate(lists: 2)), "a list, then a live frame")
+        assert(!draw(gate(lists: 4)) && draw(gate(lists: 4)), "two lists in one update")
+        // Turned, resized, or in another text size, with a frame in the same
+        // update or without.
+        assert(!draw(gate(lists: 4, shape: 1)) && draw(gate(lists: 4, shape: 1)), "another shape")
+        // From another arrangement, which keeps no gate: as a launch.
+        last = nil
+        assert(!draw(gate(lists: 4, shape: 1)) && draw(gate(lists: 4, shape: 1)), "back from the list")
+        // Reduce Motion: live, and never moving.
+        let still = gate(lists: 4, shape: 1, still: true)
+        assert(!draw(still) && !draw(still) && still.isLive(since: last), "Reduce Motion moves nothing")
+        assert(!gate(inFront: false, still: true).isLive(since: last), "and makes nothing live")
+    }
+}
+#endif
