@@ -1139,6 +1139,8 @@ final class SessionStore {
     /// demo began. A step's changes are one update of the board, and they take
     /// the store's own paths: frames go through `receive` and `remove`, as the
     /// stream's do, and a list through `takeSnapshot`, as a reconnect's does.
+    /// Each is made to the cards as a server has them, with the frames that
+    /// still wait here already taken (`HeldFrames`).
     private func runScript(_ steps: [DemoScript.Step]) {
         guard !steps.isEmpty else { return }
         let start = ContinuousClock.now
@@ -1148,12 +1150,14 @@ final class SessionStore {
                 guard let self, self.connection == .demo else { return }
                 Logger.kanban.info("script: \(step.source, privacy: .public)")
                 if step.isList {
-                    self.takeSnapshot(step.changes.reduce(self.sessions) { $1.applied(to: $0) })
+                    let board = self.sessions.map { self.held.latest($0) }
+                    self.takeSnapshot(step.changes.reduce(board) { $1.applied(to: $0) })
                 } else {
                     for change in step.changes {
+                        let board = self.sessions.map { self.held.latest($0) }
                         if case .remove(let id) = change {
                             self.remove(id)
-                        } else if let frame = change.frame(over: self.sessions) {
+                        } else if let frame = change.frame(over: board) {
                             self.receive(frame)
                         }
                     }
@@ -1292,6 +1296,14 @@ struct HeldFrames {
     mutating func release(_ id: String) -> Session? {
         frames.removeValue(forKey: id)
     }
+
+    #if DEBUG
+    /// The board's `card`, or the frame that waits to take its place: what a
+    /// script's next change is made to.
+    func latest(_ card: Session) -> Session {
+        frames[card.id] ?? card
+    }
+    #endif
 
     /// Every frame that waits, and none does from here on.
     mutating func releaseAll() -> [Session] {

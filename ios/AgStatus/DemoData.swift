@@ -824,9 +824,10 @@ enum DemoData {
     ///                           is done or idle, and is given two when it is
     ///                           working with none. A message is anything
     ///                           without a & or a ;. A script that cannot be
-    ///                           read, or names a card that is not there,
-    ///                           stops the app. For example, a block, two
-    ///                           cards finishing at once, and a reconnect:
+    ///                           read, that names a card not on the board, or
+    ///                           that adds one already on it, stops the app.
+    ///                           For example, a block, two cards finishing at
+    ///                           once, and a reconnect:
     ///                             3000 set limit blocked Approve: npm ci;
     ///                             6000 set wt done & set org done;
     ///                             9000 list set desk coding & remove acme)
