@@ -408,8 +408,9 @@ private struct HeadSurfaceStyle: ButtonStyle {
 ///
 /// In the list it sticks while its cards scroll by, and so it carries its own
 /// opaque ground: the cards pass underneath it, and a see-through label over a
-/// card's name is two names on one line. On a wide board it scrolls with its
-/// section (`BoardView.stackedBoard`).
+/// card's name is two names on one line. On a stacked board it scrolls with
+/// its section (`BoardView.stackedBoard`). The kanban groups by state, and has
+/// none: its cards name their project.
 ///
 /// One line. The name is offered the width first and the count is the first
 /// to go, whole, so it never squeezes a letter out of the name; past that the

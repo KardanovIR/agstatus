@@ -103,10 +103,10 @@ struct BoardView: View {
     /// The narrowest a column may be, growing with the reader's text size.
     ///
     /// Scaled so that large text steps the board DOWN an arrangement — an iPad
-    /// drops from two across to the list — instead of holding two columns and
-    /// cutting every name in them. At the default size it is exactly
-    /// `BoardArrangement.minColumn`, and the head's thresholds scale by the
-    /// same factor (`BoardPlan.scale`).
+    /// drops from the kanban, or from two across, to the list — instead of
+    /// holding its columns and cutting every name in them. At the default size
+    /// it is exactly `BoardArrangement.minColumn`, and the head's thresholds
+    /// scale by the same factor (`BoardPlan.scale`).
     @ScaledMetric(relativeTo: .title3) private var minColumn = BoardArrangement.minColumn
     /// The connection lamp, 9pt at the default size, growing with the text
     /// as the DEMO badge that stands in its place does, to 15pt; past that the
@@ -156,7 +156,7 @@ struct BoardView: View {
             .background(Theme.background.ignoresSafeArea())
             // Both destinations live at the root, on a view that is always
             // there. The session one used to hang off the List — but the List
-            // is one of two containers that replace each other when the board
+            // is one of three containers that replace each other when the board
             // is rotated or the text size changes, and a destination declared
             // on a container that has just been swapped out is gone from under
             // the screen it pushed.
@@ -335,8 +335,8 @@ struct BoardView: View {
                 }
             }
             // The cards, after the bar for VoiceOver (`reachingBar`): one
-            // container, so the List and the stack each take one place in
-            // the order however many elements they hold.
+            // container, so whichever board is showing takes one place in
+            // the order however many elements it holds.
             .accessibilityElement(children: .contain)
             .accessibilitySortPriority(1)
 
@@ -2231,8 +2231,9 @@ private struct BoardStatusItem<Content: View>: ToolbarContent {
 // MARK: - Head rows
 
 /// The heads in rows of `perRow`, every one a fixed track wide: wherever heads
-/// are drawn — pinned two across on a phone, as strips on a wide board, at the
-/// top of what scrolls when they cannot be pinned, and on an idle board.
+/// are drawn — pinned two across on a phone, as strips on a stacked board, at
+/// the top of what scrolls when they cannot be pinned, and on an idle board.
+/// The kanban has none: its limits are one panel (`LimitsPanel`).
 ///
 /// `level` draws a row as one band: each head stretches to the tallest in
 /// its row. Where the heads are not level, a short last row — one head

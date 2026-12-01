@@ -457,8 +457,8 @@ enum BoardArrangement: Equatable {
     /// From a label's name to its first card.
     static let labelGap = Theme.Space.xs
 
-    /// Between two heads: the phone's rows of two, a wide board's strips, and
-    /// an empty board's row of limits. As the limit blocks shipped.
+    /// Between two heads: the phone's rows of two, a stacked board's strips,
+    /// and an empty board's row of limits. As the limit blocks shipped.
     static let headGap: CGFloat = 10
 
     /// Above the heads, under the navigation bar: the same wherever they are
@@ -1653,7 +1653,7 @@ extension BoardArrangement {
                 }
             }
         }
-        // A wide board's strips: a lone agent's always, two at a standard
+        // A stacked board's strips: a lone agent's always, two at a standard
         // size with four windows each at most, never a third.
         for windows in 0...6 {
             assert(!headsScroll(.stacked, agents: 1, windows: windows), "one strip, \(windows) windows")
