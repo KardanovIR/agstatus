@@ -440,6 +440,24 @@ enum DemoData {
         return updated
     }
 
+    #if DEBUG
+    /// AGSTATUS_DEMO_SCRIPT's steps, in the order they are played.
+    static let script = DemoScript.steps(ProcessInfo.processInfo.environment["AGSTATUS_DEMO_SCRIPT"] ?? "")
+
+    /// What a script needs of the demo: the machine its new cards run on, and
+    /// the subagents it gives a card that is working with none.
+    static func scriptedCard(id: String, name: String, project: String, at now: Int64) -> Session {
+        Session(id: id, name: name, status: .idle, message: "", project: project, homeProject: project,
+                createdAt: now, updatedAt: now,
+                host: Host(machine: onlineMachine, app: Host.App(slug: "agterm", name: "agterm", kind: "terminal")))
+    }
+
+    static let scriptedSubtasks = [
+        reviewRow(n: 1, ("verify:hook", .testing, "Run the hook suite — 214 tests")),
+        reviewRow(n: 2, ("verify:web", .coding, "Editing card.css")),
+    ]
+    #endif
+
     /// A believable timeline for a demo session, ending in its current state.
     static func history(for session: Session) -> [HistoryEvent] {
         #if DEBUG
@@ -726,6 +744,12 @@ enum DemoData {
     /// each put one strain on it — a dozen sections, sessions that have moved,
     /// and sessions with no folder at all.
     ///
+    /// The kanban boards are for the iPad's columns
+    /// (docs/design/ipad-kanban.md): `kanban` is the busy board it was drawn
+    /// with, card for card, and `kanban-fifty` is as many cards as a hosted
+    /// board holds. Any device can draw them; one that has no kanban draws
+    /// them as sections.
+    ///
     /// The launch variables that go with it, all read only in a debug build:
     ///   AGSTATUS_DEMO           1 (SessionStore: starts in demo mode, on the
     ///                           board AGSTATUS_DEMO_SCENARIO names, after
@@ -739,7 +763,8 @@ enum DemoData {
     ///   AGSTATUS_DEMO_SCENARIO  demo | busy | lopsided | solo | three |
     ///                           three-limits | long | empty, a project
     ///                           board: projects | manyprojects | moved |
-    ///                           noproject, or a subagent board: subtasks |
+    ///                           noproject, a kanban board: kanban |
+    ///                           kanban-fifty, or a subagent board: subtasks |
     ///                           subtasks-ten | subtasks-thirty |
     ///                           subtasks-blocked | subtasks-failed |
     ///                           subtasks-finished | subtasks-background |
@@ -775,6 +800,36 @@ enum DemoData {
     ///                           as the "in <repo>" — any scenario)
     ///   AGSTATUS_DEMO_FREEZE    1 (the demo stops ticking, so a capture
     ///                           cannot race a status change)
+    ///   AGSTATUS_DEMO_SCRIPT    <ms> [list] <change> [& <change>]…
+    ///                           [; <ms> …]… (changes to the board, each step
+    ///                           that many milliseconds after the demo
+    ///                           begins, at launch. It runs whether or not
+    ///                           the demo is frozen. A step's changes are one
+    ///                           update of the board, however many. They
+    ///                           arrive as frames of the stream do, or after
+    ///                           `list` as one list, as a reconnect's
+    ///                           snapshot does. A change is one of:
+    ///                             set <id> <state> [<message>]
+    ///                               the card's state, and what it says
+    ///                             say <id> <message>
+    ///                               only what it says
+    ///                             add <id>[@<folder>] <state> [<message>]
+    ///                               a new card, in acme-api unless it says,
+    ///                               named by its id: fix-the-build is "Fix
+    ///                               the build"
+    ///                             remove <id>
+    ///                           A state is any a card can wear: idle,
+    ///                           planning, coding, testing, working, blocked
+    ///                           or done. A card keeps its subagents until it
+    ///                           is done or idle, and is given two when it is
+    ///                           working with none. A message is anything
+    ///                           without a & or a ;. A script that cannot be
+    ///                           read, or names a card that is not there,
+    ///                           stops the app. For example, a block, two
+    ///                           cards finishing at once, and a reconnect:
+    ///                             3000 set limit blocked Approve: npm ci;
+    ///                             6000 set wt done & set org done;
+    ///                             9000 list set desk coding & remove acme)
     ///   AGSTATUS_BOARD_WIDTH    <points> (BoardView: clamps the board, so a
     ///                           full-screen iPad can stand in for Split View)
     ///   AGSTATUS_DEMO_CONNECTION live | connecting | idle | gone (BoardView:
@@ -786,6 +841,8 @@ enum DemoData {
     ///                           the first blocked card, 2 the next)
     ///   AGSTATUS_SCROLL_TO      <folder> | none (BoardView: scrolls the board
     ///                           to that project's section, or No project's)
+    ///                           | <card id> (on the kanban, which has no
+    ///                           sections: to that card)
     ///   AGSTATUS_AX_DUMP        1 (BoardView: logs what VoiceOver is offered,
     ///                           category `ax`, after any presses — see
     ///                           `AccessibilityDump` for the simulator
@@ -799,7 +856,9 @@ enum DemoData {
     ///   AGSTATUS_ANNOUNCE_BLOCKS 1 (BoardView: says a new block aloud as if
     ///                           VoiceOver were running, which in the
     ///                           simulator it never is; the log category
-    ///                           `blocks` records what was said)
+    ///                           `blocks` records what was said. Another,
+    ///                           `kanban`, records the script's steps and
+    ///                           the frames that waited for cards in flight)
     ///   AGSTATUS_USAGE_SCROLL   projects | note (UsageDetailView, opened
     ///                           with AGSTATUS_OPEN_USAGE: scrolls to that
     ///                           part, which at the accessibility sizes is
@@ -848,6 +907,13 @@ enum DemoData {
         /// Codex Desktop started at `/`, a Codex scratch folder named by a
         /// UUID, and a webhook post with no folder: the No project section.
         case noproject
+
+        // The kanban boards.
+        /// The design's busy board: sixteen cards, two blocked, one with
+        /// subagent rows, one WORKING, one stale and one idle.
+        case kanban
+        /// Fifty cards in eight projects, every state among them.
+        case kanbanFifty = "kanban-fifty"
 
         // The subagent boards: the prototype's scenarios of the same names.
         /// Two from the Agent tool.
@@ -967,6 +1033,9 @@ enum DemoData {
         /// What the Claude app calls it, under AGSTATUS_DEMO_TITLES. Claude
         /// cards only: Codex does not title its sessions.
         var title: String?
+        /// Its subagents, on the kanban boards. A tick leaves such a card
+        /// alone (`advance`).
+        var subtasks: Subtasks?
     }
 
     /// The prototype's `POOL`, in its order and under its ids.
@@ -1049,6 +1118,8 @@ enum DemoData {
         case .empty: ids = []
         // Their own boards, not the pool's — see `projectBoard`.
         case .projects, .manyprojects, .moved, .noproject: return projectBoard
+        case .kanban: return kanbanBoard
+        case .kanbanFifty: return kanbanFifty
         // Their own board, not the pool's — see `subtaskBoard`.
         case .subtasks, .subtasksTen, .subtasksThirty, .subtasksBlocked, .subtasksFailed,
              .subtasksFinished, .subtasksBackground, .subtasksNested, .subtasksMinimal,
@@ -1099,7 +1170,8 @@ enum DemoData {
                                Host(machine: $0,
                                     app: Host.App(slug: "agterm", name: "agterm", kind: "terminal"))
                            },
-                           tokens: card.tokens)
+                           tokens: card.tokens,
+                           subtasks: card.subtasks)
         }
     }
 
@@ -1275,6 +1347,140 @@ enum DemoData {
         }
     }
 
+    // MARK: Kanban scenarios
+
+    /// The design's busy board, card for card. Its first drawing, by project
+    /// in progress and by last report in the other two columns, is the
+    /// mocks', but for the order in progress, which the mocks drew by report.
+    private static var kanbanBoard: [Pooled] {
+        // One with more running than its card shows, and one that has failed.
+        let rows: [(label: String, state: SubtaskState, activity: String)] = [
+            ("verify:hook", .testing, "Run the hook suite — 214 tests"),
+            ("verify:web", .coding, "Editing card.css"),
+            ("review:api", .failed, "Failed: API error (overloaded)"),
+            ("verify:server", .testing, "npm test -- store"),
+            ("verify:docs", .coding, "Editing docs.html"),
+        ]
+        let review = Subtasks(items: rows.enumerated().map { reviewRow(n: $0.offset + 5, $0.element) }, done: 4)
+        // WORKING: the turn is over, and two of its subagents are not.
+        let working = [
+            reviewRow(n: 1, ("Check the 1.7 notes", .testing, "Run the link checker")),
+            reviewRow(n: 2, ("Compare with the tag list", .coding, "Editing v1.7.0.md")),
+        ]
+        let audit = derived(own: (.done, turnFinished), items: working)
+        let minute: Int64 = 60
+        let turnOver = turnFinished
+
+        let needsYou = [
+            Pooled(id: "login", source: "claude", name: "Fix the login redirect", status: .blocked,
+                   message: "Approve: git push --force-with-lease", age: 2 * minute, machine: laptopMachine,
+                   project: "acme-api", tokens: 41_200, calm: (.coding, "Editing src/auth/redirect.ts")),
+            Pooled(id: "backfill", source: "claude", name: "Nightly backfill for March", status: .blocked,
+                   message: "Approve: dbt run --full-refresh", age: 3 * minute, machine: miniMachine,
+                   project: "etl-jobs", tokens: 212_400, calm: (.coding, "Backfilling the March partitions")),
+        ]
+        let inProgress = [
+            Pooled(id: "limit", source: "claude", name: "Add rate limiting to /login", status: .coding,
+                   message: "Editing src/middleware/limit.ts", age: 14, machine: laptopMachine,
+                   project: "web", home: "acme-api"),
+            Pooled(id: "org", source: "claude", name: "Session organization by agent", status: .coding,
+                   message: "Running the review-and-verify workflow", age: 5, machine: laptopMachine,
+                   project: "claude-status", tokens: 1_100_000, subtasks: review),
+            Pooled(id: "listener", source: "claude", name: "Fix listener reinstall leaving Focus stopped",
+                   status: .testing, message: "xcodebuild test -scheme AgStatus", age: 2 * minute,
+                   machine: studioMachine, project: "claude-status", tokens: 640_800),
+            Pooled(id: "wt", source: "codex", name: "agstatus-listener-windows-terminal-focus", status: .testing,
+                   message: "npm test -- focus/wt — 57 passed", age: minute, machine: studioMachine,
+                   project: "claude-status", tokens: 402_600),
+            Pooled(id: "desk", source: "codex", name: "Codex", status: .planning, message: "Reading the brief",
+                   age: 5, machine: studioMachine, project: ""),
+            Pooled(id: "notes", source: "claude", name: "Audit the release notes", status: audit.status,
+                   message: audit.message, age: 4 * minute, machine: laptopMachine, project: "agstatus",
+                   tokens: 96_000, subtasks: Subtasks(items: working, done: 0, turnEnded: true)),
+            Pooled(id: "android", source: "claude", name: "Port the stale card to Android", status: .coding,
+                   message: "Editing ui/SessionCard.kt", age: 14 * minute, machine: laptopMachine,
+                   project: "agstatus", tokens: 312_000),
+        ]
+        let done = [
+            Pooled(id: "push", source: "claude", name: "Plan the push-token migration for iOS 26", status: .done,
+                   message: turnOver, age: 5 * minute, machine: onlineMachine, project: "ios-app", tokens: 88_100),
+            Pooled(id: "sse", source: "claude", name: "Investigate why the SSE stream drops after the iPad wakes",
+                   status: .done, message: turnOver, age: 14 * minute, machine: studioMachine,
+                   project: "claude-status", tokens: 3_400_000),
+            Pooled(id: "site", source: "codex", name: "docs-site", status: .done, message: turnOver,
+                   age: 26 * minute, project: "docs", tokens: 2_800_000),
+            Pooled(id: "tokens", source: "claude", name: "Migrate checkout to the new design tokens",
+                   status: .done, message: turnOver, age: 31 * minute, machine: studioMachine,
+                   project: "design-tokens", tokens: 220_500),
+            Pooled(id: "acme", source: "codex", name: "acme-api", status: .done, message: turnOver,
+                   age: 41 * minute, machine: studioMachine, project: "acme-api", tokens: 9_800),
+            Pooled(id: "data", source: "codex", name: "data-platform", status: .done, message: turnOver,
+                   age: 120 * minute, machine: onlineMachine, project: "data-platform", tokens: 288_900),
+            Pooled(id: "docs", source: "codex", name: "docs", status: .idle, message: "Waiting for input",
+                   age: 6 * minute, project: "docs"),
+        ]
+        return needsYou + inProgress + done
+    }
+
+    /// Fifty cards, "c1" to "c50", in eight projects: four blocked, two of
+    /// them asking at length; 26 in progress, two of those stale; 17 done and
+    /// three idle. One in three is Codex's, which names a session by its
+    /// folder.
+    private static var kanbanFifty: [Pooled] {
+        let projects = ["acme-api", "agstatus", "claude-status", "data-platform", "docs", "etl-jobs", "ios-app",
+                        "web-checkout"]
+        let machines: [Host.Machine?] = [laptopMachine, studioMachine, onlineMachine, miniMachine, nil]
+        let asks = ["Approve: git push --force-with-lease",
+                    "Approve: npm run migrate -- --env production --table events --dry-run=false",
+                    "Which of the two schemas should the March backfill follow, the old one or the new?",
+                    "Approve: docker compose restart worker"]
+        return (0..<50).map { index in
+            let n = Int64(index)
+            let status: AgentStatus
+            switch index {
+            case 0..<4: status = .blocked
+            case 4..<10: status = .planning
+            case 10..<22: status = .coding
+            case 22..<30: status = .testing
+            case 30..<47: status = .done
+            default: status = .idle
+            }
+            let lines = messages[status] ?? []
+            let project = projects[index * 3 % projects.count]
+            let isCodex = index % 3 == 1
+            // Seconds. The last one coding and the last one testing are stale.
+            var age: Int64 = 60 * (3 + n)
+            if status.isActive { age = 10 + 17 * n }
+            if index == 21 || index == 29 { age = 840 + n }
+            return Pooled(id: "c\(index + 1)",
+                          source: isCodex ? "codex" : "claude",
+                          name: isCodex ? project : fiftyTitles[index - (index + 1) / 3],
+                          status: status,
+                          message: status == .blocked ? asks[index] : lines[index % lines.count],
+                          age: age,
+                          machine: machines[index % machines.count],
+                          project: project,
+                          tokens: index % 7 == 5 ? nil : 18_300 + n * 41_700,
+                          calm: status == .blocked ? (.coding, "Editing src/routes.ts") : nil)
+        }
+    }
+
+    private static let fiftyTitles = [
+        "Fix the login redirect", "Choose a schema for the March backfill", "Retry webhook posts with backoff",
+        "Plan the push-token migration for iOS 26", "Cache the project list on the server",
+        "Audit the release notes", "Split the settings screen", "Check the Codex rollout schema",
+        "Investigate why the SSE stream drops after the iPad wakes", "Speed up the usage chart",
+        "Migrate checkout to the new design tokens", "Handle expired pairing codes", "Trim the hook's payload",
+        "Fix listener reinstall leaving Focus stopped", "Move the importer to the queue",
+        "Make the deploy wait for the migration", "Test the listener on Windows Terminal",
+        "Fix the flaky upload test", "Port the stale card to Android",
+        "Investigate failing proration tests in the billing worker", "Write the upgrade guide",
+        "Drop the unused workspace index", "Document the focus protocol", "Group alerts by session",
+        "Rename the events table's columns", "Remove the old polling path", "Session organization by agent",
+        "Show the week's limit on the usage screen", "Fix the token refresh race in the auth middleware",
+        "Review the privacy policy", "Add a tinted icon", "Sort the history by day", "Try the new test runner",
+    ]
+
     // MARK: Subagent scenarios
 
     /// One of the subagent prototype's `SCENARIOS`: the card it judges, what
@@ -1368,7 +1574,7 @@ enum DemoData {
                  "Reading developers.openai.com"),
             ], done: 2)
         case .demo, .busy, .lopsided, .solo, .three, .threeLimits, .long, .empty,
-             .projects, .manyprojects, .moved, .noproject:
+             .projects, .manyprojects, .moved, .noproject, .kanban, .kanbanFifty:
             nil
         }
     }
@@ -2232,6 +2438,8 @@ enum DemoData {
         if let board = subtaskScenario, session.id == board.focus, session.subtasks != nil {
             return advanceSubtasks(session, on: board, at: now)
         }
+        // A kanban board's are not stepped at all: its card stands still.
+        if scenario == .kanban && session.subtasks != nil { return session }
         #endif
         // The workflow session moves as its subagents and its turn do.
         if session.id == reviewID { return advanceReview(session, at: now) }
@@ -2327,7 +2535,318 @@ enum DemoData {
         ],
     ]
 
-    private static func nowMillis() -> Int64 {
+    fileprivate static func nowMillis() -> Int64 {
         Int64(Date().timeIntervalSince1970 * 1000)
     }
 }
+
+// MARK: - The kanban's pace
+
+/// How often the demo moves a card from one column to another while the
+/// iPad's kanban is showing (docs/design/ipad-kanban.md).
+///
+/// A demo card changes state far more often than a real one, so that a
+/// minute of it shows every state. On the kanban that is movement: at the
+/// demo's own odds a five-card board would move a card every nine seconds,
+/// two at once in one tick of sixteen. So at most one card changes column in
+/// a tick, and then none for `rest` ticks, which is a move about every 17
+/// seconds. A card that would have moved and may not is left exactly as it
+/// was, and whatever else the tick changed stands. Nothing is put off until
+/// later: when the kanban goes, so does all of this (`SessionStore.flights`).
+struct DemoPace {
+    /// The ticks after a move in which no card moves.
+    static let rest = 2
+
+    private var resting = 0
+
+    /// What a tick made of the board, `new`, as far as the pace lets it.
+    /// `pick` chooses which of the cards that would move does.
+    mutating func paced(_ old: [Session], to new: [Session],
+                        pick: ([String]) -> String? = { $0.randomElement() }) -> [Session] {
+        let before = Dictionary(old.map { ($0.id, $0) }) { first, _ in first }
+        func moves(_ session: Session) -> Bool {
+            before[session.id].map { $0.lane != session.lane } ?? false
+        }
+        var mover: String?
+        if resting > 0 {
+            resting -= 1
+        } else {
+            mover = pick(new.filter(moves).map(\.id))
+            if mover != nil { resting = Self.rest }
+        }
+        return new.map { session in
+            guard moves(session), session.id != mover, let was = before[session.id] else { return session }
+            return was
+        }
+    }
+}
+
+#if DEBUG
+extension DemoPace {
+    /// The pace, checked when demo mode starts in a debug build: the demo's
+    /// own ticks are random, and an hour of watching would show only that it
+    /// is usually kept.
+    static func verify() {
+        func card(_ id: String, _ status: AgentStatus, _ message: String = "") -> Session {
+            Session(id: id, name: id, status: status, message: message, project: "api", createdAt: 0, updatedAt: 0)
+        }
+        func lanes(_ board: [Session]) -> [String: Lane] {
+            Dictionary(board.map { ($0.id, $0.lane) }) { first, _ in first }
+        }
+        let old = [card("a", .coding), card("b", .blocked), card("c", .testing), card("d", .done)]
+        // A tick in which three would move, one changes phase and one says
+        // something: one moves, and the other two are as they were, message
+        // and all.
+        let new = [card("a", .done, "1"), card("b", .coding, "1"), card("c", .coding, "1"), card("d", .planning, "1")]
+        for mover in ["a", "b", "d"] {
+            var pace = DemoPace()
+            let paced = pace.paced(old, to: new) { movers in
+                assert(movers == ["a", "b", "d"], "the cards that would move, and only they")
+                return mover
+            }
+            assert(paced.map(\.id) == old.map(\.id), "in the board's order")
+            for (index, session) in paced.enumerated() {
+                let stays = ["a", "b", "d"].contains(session.id) && session.id != mover
+                assert(session == (stays ? old[index] : new[index]), "\(session.id) while \(mover) moves")
+            }
+            // Then none for two ticks, while the rest goes on changing; then
+            // one again.
+            for tick in 1...rest {
+                let next = pace.paced(paced, to: new) { _ in
+                    assertionFailure("nobody is asked who moves")
+                    return nil
+                }
+                assert(lanes(next) == lanes(paced) && next[2] == new[2], "resting, tick \(tick)")
+            }
+            let moved = pace.paced(paced, to: new) { $0.first }
+            assert(lanes(moved) != lanes(paced), "and moves again after \(rest)")
+        }
+        // A tick with no move to make costs no rest, and nor does one that
+        // brings or takes a card, which the pace leaves alone.
+        var pace = DemoPace()
+        assert(pace.paced(old, to: old) == old, "nothing changed")
+        let seeded = [card("e", .coding)] + old.dropLast()
+        assert(pace.paced(old, to: seeded) == seeded && pace.paced([], to: old) == old, "cards come and go")
+        assert(lanes(pace.paced(old, to: new)) != lanes(old), "and the next move is made")
+
+        // Over a thousand ticks at odds well over the demo's own: never two
+        // at once, and always two still ticks after a move.
+        var board = old
+        var since = rest
+        let statuses: [AgentStatus] = [.coding, .testing, .blocked, .done, .idle]
+        pace = DemoPace()
+        for tick in 0..<1000 {
+            let ticked = board.enumerated().map { index, session in
+                card(session.id, statuses[(tick * 7 + index * (tick % 11)) % statuses.count], "\(tick)")
+            }
+            let next = pace.paced(board, to: ticked)
+            let was = lanes(board)
+            let moved = lanes(next).filter { was[$0.key] != $0.value }.count
+            assert(moved <= 1 && (moved == 0 || since >= rest), "tick \(tick)")
+            since = moved == 0 ? since + 1 : 0
+            board = next
+        }
+    }
+}
+#endif
+
+// MARK: - Scripted changes
+
+#if DEBUG
+/// AGSTATUS_DEMO_SCRIPT, read. `DemoData.Scenario` documents how one is
+/// written, and `SessionStore.runScript` plays it.
+enum DemoScript {
+    /// Changes that are one update of the board.
+    struct Step: Equatable {
+        /// Milliseconds after the demo begins.
+        let at: Int
+        /// One list, rather than a frame for each change.
+        let isList: Bool
+        let changes: [Change]
+        /// The step as it was written, for the log.
+        let source: String
+    }
+
+    enum Change: Equatable {
+        case set(id: String, state: DisplayStatus, message: String?)
+        case say(id: String, message: String)
+        case add(id: String, folder: String, state: DisplayStatus, message: String?)
+        case remove(id: String)
+    }
+
+    /// A script's steps, earliest first. One that cannot be read stops the
+    /// app: a recording of nothing happening would look like a result.
+    static func steps(_ script: String) -> [Step] {
+        let sources = script.split(whereSeparator: { $0 == ";" || $0.isNewline })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let steps = sources.map { source -> Step in
+            guard let step = step(source) else { fatalError("AGSTATUS_DEMO_SCRIPT cannot read \"\(source)\"") }
+            return step
+        }
+        // As they were written where two share a time.
+        return steps.enumerated()
+            .sorted { ($0.element.at, $0.offset) < ($1.element.at, $1.offset) }
+            .map(\.element)
+    }
+
+    static func step(_ source: String) -> Step? {
+        let (time, rest) = word(source)
+        guard let at = Int(time), at >= 0 else { return nil }
+        let (next, listed) = word(rest)
+        let isList = next == "list"
+        let written = (isList ? listed : rest).split(separator: "&", omittingEmptySubsequences: false)
+        let changes = written.compactMap { change($0.trimmingCharacters(in: .whitespaces)) }
+        guard !changes.isEmpty, changes.count == written.count else { return nil }
+        return Step(at: at, isList: isList, changes: changes, source: source)
+    }
+
+    private static func change(_ source: String) -> Change? {
+        let (verb, rest) = word(source)
+        let (id, words) = word(rest)
+        guard !id.isEmpty else { return nil }
+        switch verb {
+        case "set", "add":
+            let (state, message) = word(words)
+            guard let state = DisplayStatus(rawValue: state) else { return nil }
+            let says = message.isEmpty ? nil : message
+            guard verb == "add" else { return .set(id: id, state: state, message: says) }
+            let parts = id.split(separator: "@", maxSplits: 1).map(String.init)
+            return .add(id: parts[0], folder: parts.count > 1 ? parts[1] : "acme-api", state: state, message: says)
+        case "say":
+            return words.isEmpty ? nil : .say(id: id, message: words)
+        case "remove":
+            return words.isEmpty ? .remove(id: id) : nil
+        default:
+            return nil
+        }
+    }
+
+    /// The first word of a line, and the rest of it.
+    private static func word(_ line: String) -> (first: String, rest: String) {
+        let parts = line.split(separator: " ", maxSplits: 1)
+        return (parts.first.map(String.init) ?? "",
+                parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : "")
+    }
+
+    /// The language, as `DemoData.Scenario` documents it, and what each
+    /// change makes of a card.
+    static func verify() {
+        let script = steps("""
+            6000 set wt done & set org done;3000 set limit blocked Approve: npm ci --omit=dev;
+            9000 list set desk coding  Back at it & remove acme & add fix-the-build@web planning Reading: the log
+            9000 say limit Editing a.ts | b.ts ;
+            """)
+        assert(script.map(\.at) == [3000, 6000, 9000, 9000] && script.map(\.isList) == [false, false, true, false],
+               "by time, and as written within one")
+        assert(script[0].changes == [.set(id: "limit", state: .blocked, message: "Approve: npm ci --omit=dev")],
+               "a state and a message")
+        assert(script[1].changes == [.set(id: "wt", state: .done, message: nil),
+                                     .set(id: "org", state: .done, message: nil)], "two in one update")
+        assert(script[2].changes == [.set(id: "desk", state: .coding, message: "Back at it"), .remove(id: "acme"),
+                                     .add(id: "fix-the-build", folder: "web", state: .planning,
+                                          message: "Reading: the log")], "a list")
+        assert(script[3].changes == [.say(id: "limit", message: "Editing a.ts | b.ts")], "a message alone")
+        assert(step("0 add x idle")?.changes == [.add(id: "x", folder: "acme-api", state: .idle, message: nil)],
+               "in acme-api unless it says")
+        assert(steps("").isEmpty && steps(" ; ;").isEmpty, "no script")
+        for unreadable in ["", "soon set a done", "-1 set a done", "100", "100 list", "100 set a", "100 set a busy",
+                           "100 say a", "100 remove", "100 remove a b", "100 block a", "100 set a done &",
+                           "100 set a done & & say a x"] {
+            assert(step(unreadable) == nil, "cannot be read: \(unreadable)")
+        }
+
+        func card(_ id: String, _ status: AgentStatus, subtasks: Subtasks? = nil) -> Session {
+            Session(id: id, name: id, status: status, message: "0", project: "api", createdAt: 0, updatedAt: 0,
+                    subtasks: subtasks)
+        }
+        let rows = Subtasks(items: DemoData.scriptedSubtasks, done: 3)
+        let board = [card("a", .coding), card("b", .coding, subtasks: rows), card("c", .done)]
+        func set(_ id: String, _ state: DisplayStatus, _ message: String? = nil) -> Session? {
+            Change.set(id: id, state: state, message: message).frame(over: board)
+        }
+        for state in DisplayStatus.allCases {
+            assert(set("a", state)?.displayStatus == state && set("b", state)?.displayStatus == state, "\(state)")
+        }
+        assert(set("a", .testing)?.message == "0" && set("a", .testing, "1")?.message == "1", "what it says")
+        assert((set("a", .testing)?.updatedAt ?? 0) > 0, "as of now")
+        assert(set("b", .blocked)?.subtasks == rows && set("b", .done)?.subtasks == nil, "its subagents")
+        assert(set("a", .working)?.message == "2 subagents still running"
+               && set("b", .working)?.subtasks?.done == 3, "WORKING, with two of its own or the ones it has")
+        let spoke = Change.say(id: "a", message: "1").frame(over: board)
+        assert(spoke?.message == "1" && spoke?.status == .coding, "a message and no more")
+        let added = Change.add(id: "fix-the-build", folder: "web", state: .planning, message: nil)
+        assert(added.frame(over: board)?.name == "Fix the build"
+               && added.frame(over: board)?.projectKey == .folder("web"), "a new card")
+        assert(added.applied(to: board).map(\.id) == ["fix-the-build", "a", "b", "c"]
+               && Change.remove(id: "b").applied(to: board).map(\.id) == ["a", "c"]
+               && Change.say(id: "c", message: "1").applied(to: board).map(\.message) == ["0", "0", "1"],
+               "and as a list")
+        assert(Change.remove(id: "a").frame(over: board) == nil, "a removal has no card")
+    }
+}
+
+extension DemoScript.Change {
+    /// The card this is about, as the frame that brings the change has it.
+    /// Nil for a removal, which has no card.
+    func frame(over board: [Session]) -> Session? {
+        let now = DemoData.nowMillis()
+        func card(_ id: String) -> Session {
+            guard let card = board.first(where: { $0.id == id }) else {
+                fatalError("AGSTATUS_DEMO_SCRIPT: no card \"\(id)\" on the board")
+            }
+            return card
+        }
+        switch self {
+        case .set(let id, let state, let message):
+            return card(id).wearing(state, message: message, at: now)
+        case .say(let id, let message):
+            var said = card(id)
+            said.message = message
+            said.updatedAt = now
+            return said
+        case .add(let id, let folder, let state, let message):
+            guard !board.contains(where: { $0.id == id }) else {
+                fatalError("AGSTATUS_DEMO_SCRIPT: \"\(id)\" is already on the board")
+            }
+            let name = id.replacingOccurrences(of: "-", with: " ")
+            return DemoData.scriptedCard(id: id, name: name.prefix(1).uppercased() + name.dropFirst(),
+                                         project: folder, at: now)
+                .wearing(state, message: message, at: now)
+        case .remove:
+            return nil
+        }
+    }
+
+    /// The whole board with this change made, which is what a list brings.
+    func applied(to board: [Session]) -> [Session] {
+        if case .remove(let id) = self { return board.filter { $0.id != id } }
+        guard let card = frame(over: board) else { return board }
+        return board.contains { $0.id == card.id } ? board.map { $0.id == card.id ? card : $0 } : [card] + board
+    }
+}
+
+private extension Session {
+    /// The card in another state, as a server would send it. WORKING is no
+    /// state of the wire's: it is the turn over with subagents still running
+    /// (`displayStatus`). A card that is done or idle has none.
+    func wearing(_ state: DisplayStatus, message: String?, at now: Int64) -> Session {
+        var next = self
+        next.message = message ?? self.message
+        next.updatedAt = now
+        guard let status = state.agentStatus else {
+            let running = (subtasks?.running ?? 0) > 0
+            let items = running ? subtasks?.items ?? [] : DemoData.scriptedSubtasks
+            let reading = DemoData.derived(own: (.done, self.message), items: items)
+            next.status = reading.status
+            next.message = message ?? reading.message
+            next.subtasks = Subtasks(items: items, done: subtasks?.done ?? 0, turnEnded: true)
+            return next
+        }
+        next.status = status
+        next.subtasks?.turnEnded = false
+        if status == .done || status == .idle { next.subtasks = nil }
+        return next
+    }
+}
+#endif
