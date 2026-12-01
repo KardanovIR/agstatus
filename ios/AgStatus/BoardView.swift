@@ -400,8 +400,13 @@ struct BoardView: View {
         }
         // The kanban's columns, stored as the sides are and for the same
         // reason, and what it was drawn with. Off the kanban neither changes.
-        .onChange(of: plan.places, initial: true) { _, resolved in
-            columnPlaces = resolved
+        //
+        // The columns are resolved again, not stored as they were drawn. The
+        // answer is the same, except when the board has just been switched:
+        // `startOver` runs first, at the root, and what was drawn still
+        // remembers the other board's cards.
+        .onChange(of: plan.places, initial: true) {
+            if plan.arrangement == .kanban { columnPlaces = columnPlaces.resolved(for: store.sessions) }
         }
         .onChange(of: plan.gate, initial: true) { _, gate in
             drawnGate = gate
