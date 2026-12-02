@@ -576,7 +576,7 @@ final class SessionStore {
     func refresh() async {
         guard !isDemo, let board else { return }
         let fetchStart = Int64(Date().timeIntervalSince1970 * 1000)
-        let idsAtFetchStart = Set(sessions.map(\.id))
+        let idsAtFetchStart = Self.known(sessions, held)
 
         let fetched: [Session]
         do {
@@ -601,29 +601,45 @@ final class SessionStore {
         // The merge goes by what each card last said, and the last thing one
         // said may be waiting for cards in flight to land.
         applyHeld()
+        catchUp(to: Self.merged(fetched, into: sessions, known: idsAtFetchStart, since: fetchStart))
+        pruneFocus()
+    }
 
+    /// The cards a fetch knows of as it starts (`refresh`): `board`'s, and
+    /// those that frames waiting for cards in flight bring to it. A card that
+    /// waits to come is on the board as far as the server is concerned, and
+    /// when it goes before the fetch is back, the fetch brought back a card
+    /// the server no longer has.
+    nonisolated static func known(_ board: [Session], _ held: HeldFrames) -> Set<String> {
+        Set(board.map(\.id)).union(held.framed)
+    }
+
+    /// What a fetch that started at `fetchStart`, knowing of the cards
+    /// `known`, makes of `local`, the board as it is when the fetch is back,
+    /// with what it `fetched` (`refresh`).
+    nonisolated static func merged(_ fetched: [Session], into local: [Session], known: Set<String>,
+                                   since fetchStart: Int64) -> [Session] {
         // A fetched session we knew at fetch start but no longer hold was
         // removed mid-fetch (dismissed here, elsewhere, or swept) — the fetch
         // predates that removal, so re-adding it would resurrect a ghost.
-        let currentIDs = Set(sessions.map(\.id))
+        let currentIDs = Set(local.map(\.id))
         var merged: [String: Session] = [:]
         for session in fetched {
-            if idsAtFetchStart.contains(session.id) && !currentIDs.contains(session.id) {
+            if known.contains(session.id) && !currentIDs.contains(session.id) {
                 continue
             }
             merged[session.id] = session
         }
-        for local in sessions {
-            if let remote = merged[local.id] {
-                if local.updatedAt > remote.updatedAt {
-                    merged[local.id] = local // SSE beat the fetch
+        for card in local {
+            if let remote = merged[card.id] {
+                if card.updatedAt > remote.updatedAt {
+                    merged[card.id] = card // SSE beat the fetch
                 }
-            } else if local.updatedAt > fetchStart {
-                merged[local.id] = local // arrived via SSE mid-fetch
+            } else if card.updatedAt > fetchStart {
+                merged[card.id] = card // arrived via SSE mid-fetch
             }
         }
-        catchUp(to: Self.stableOrder(current: sessions, incoming: Array(merged.values)))
-        pruneFocus()
+        return stableOrder(current: local, incoming: Array(merged.values))
     }
 
     /// Optimistically removes the session, then deletes it on the server.
@@ -1375,14 +1391,14 @@ final class SessionStore {
         }
     }
 
-    private static func sortedByUpdate(_ sessions: [Session]) -> [Session] {
+    private nonisolated static func sortedByUpdate(_ sessions: [Session]) -> [Session] {
         sessions.sorted { $0.updatedAt > $1.updatedAt }
     }
 
     /// Arranges `incoming` so sessions already on screen keep their relative
     /// order (with fresh data) and unseen ones join at the top, newest first.
     /// With nothing on screen this is a plain newest-first sort.
-    private static func stableOrder(current: [Session], incoming: [Session]) -> [Session] {
+    private nonisolated static func stableOrder(current: [Session], incoming: [Session]) -> [Session] {
         let incomingByID = Dictionary(incoming.map { ($0.id, $0) }) { _, last in last }
         let kept = current.compactMap { incomingByID[$0.id] }
         let currentIDs = Set(current.map(\.id))
@@ -1460,6 +1476,11 @@ struct HeldFrames {
     private(set) var awaitsUpdate = false
 
     var isEmpty: Bool { waiting.isEmpty }
+
+    /// The cards the frames here are about, among them any they bring.
+    var framed: Set<String> {
+        Set(waiting.compactMap { if case .frame(let session) = $0.change { session.id } else { nil } })
+    }
 
     /// Whether `change` waits. `landing` is when the last card in flight
     /// lands.
@@ -1786,13 +1807,15 @@ extension SessionStore {
             cards = list
         }
 
-        /// The end of `refresh`: the newer of what was fetched and what is
-        /// here, card by card.
-        mutating func refresh(_ fetched: [Session]) {
+        /// The start of `refresh`: what the fetch knows of, and when it began.
+        func fetch(at start: Int64) -> (known: Set<String>, start: Int64) {
+            (SessionStore.known(cards, held), start)
+        }
+
+        /// The end of `refresh`, with what was `fetched`.
+        mutating func refresh(_ fetched: [Session], _ fetch: (known: Set<String>, start: Int64)) {
             applyHeld()
-            cards = fetched.map { remote in
-                card(remote.id).map { $0.updatedAt > remote.updatedAt ? $0 : remote } ?? remote
-            }
+            cards = SessionStore.merged(fetched, into: cards, known: fetch.known, since: fetch.start)
         }
 
         /// `dismiss`, until the server answers: yes, or no and it is put back.
@@ -1928,10 +1951,21 @@ extension SessionStore {
         board.pass(1)
         assert(said(board) == "list", "with nothing to undo it")
         board = inFlight()
+        let fetch = board.fetch(at: clock)
         let fetched = [card("a", .coding, "fetched"), card("b", .blocked, "fetched")]
         board.frame(card("a", .coding, "1"))
-        board.refresh(fetched)
+        board.refresh(fetched, fetch)
         assert(said(board) == "1" && said(board, "b") == "fetched", "a fetch, with the later report kept")
+        // A fetch knows of a card that waits to come, as of the board's own: one
+        // that comes and goes while it is out is not brought back by it.
+        board = inFlight()
+        board.frame(card("y", .coding, "new"))
+        let started = board.fetch(at: clock)
+        let answer = board.held.applied(to: board.cards)
+        board.remove("y")
+        board.pass(1)
+        board.refresh(answer, started)
+        assert(board.card("y") == nil && board.cards.map(\.id) == ["a", "b"], "came and went during a fetch")
 
         // A script's next change is made to the board with everything that
         // waits applied: a card that waits to come is there to be changed,
@@ -2092,6 +2126,7 @@ extension SessionStore {
             // made anew.
             var server = ["a", "b", "c"].map { card($0) }
             var fetched = server
+            var fetches = (plain: plain.fetch(at: clock), kanban: kanban.fetch(at: clock))
             var born: [String: Int64] = [:]
             func both(_ change: (inout HeldBoard) -> Void) {
                 change(&plain)
@@ -2117,7 +2152,13 @@ extension SessionStore {
                 case 6:
                     both { $0.snapshot(server) }
                 case 7:
-                    if roll(2) == 0 { fetched = server } else { both { $0.refresh(fetched) } }
+                    if roll(2) == 0 {
+                        fetched = server
+                        fetches = (plain: plain.fetch(at: clock), kanban: kanban.fetch(at: clock))
+                    } else {
+                        plain.refresh(fetched, fetches.plain)
+                        kanban.refresh(fetched, fetches.kanban)
+                    }
                 case 8:
                     both { $0.dismiss(id) }
                 case 9:
