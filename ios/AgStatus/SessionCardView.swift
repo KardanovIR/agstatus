@@ -289,8 +289,8 @@ struct SessionCardView: View {
             .accessibilityElement(children: .ignore)
             // "Claude, Fix the login redirect"; a Codex Desktop session that
             // started at / is named after its agent, and is "Codex" once
-            // (`Session.lead`).
-            .accessibilityLabel(session.lead(agent: agentName))
+            // (`Session.lead`). On the kanban, its project as well.
+            .accessibilityLabel(spokenLead)
             .accessibilityValue(spokenState(stale: stale, now: now))
             .accessibilityAddTraits(.isButton)
             // The tap, stated, so a double-tap opens history wherever the
@@ -1284,14 +1284,29 @@ struct SessionCardView: View {
     /// project's label, or on the kanban its own line, having said it.
     private var placeFact: String? { session.movedTo }
 
-    /// The project the card is grouped under, for More Content; nothing in
-    /// No project, where there is no folder to name.
+    /// The project the card is grouped under, for More Content and the
+    /// kanban's label (`spokenLead`); nothing in No project, where there is
+    /// no folder to name.
     private var projectFact: String? { session.projectKey.folder }
 
     /// The live folder, for More Content, only where it differs from the
     /// project — which, unlike the face's place, it says even when it is the
     /// card's own name (`Session.directory`).
     private var directoryFact: String? { session.directory }
+
+    /// What VoiceOver hears first: "Claude, Fix the login redirect"
+    /// (`Session.lead`). A project's section says its project before its
+    /// cards. A kanban column mixes them and cannot, so there each card says
+    /// its own after its name: "Claude, Fix the login redirect, in acme-api".
+    ///
+    /// In the needs-you bar's words and by its rule (`NeedsYou.words`), so
+    /// not where the project is exactly the name. Not in No project either:
+    /// there the bar gives the agent, which is the first word here.
+    private var spokenLead: String {
+        let lead = session.lead(agent: agentName)
+        guard lane != .none, projectFact != nil, let place = NeedsYou.words(for: session).place else { return lead }
+        return "\(lead), \(place)"
+    }
 
     /// The card's one reading as VoiceOver says it: the state the badge draws;
     /// on a stale card, for how long nothing has been heard, in words, whether
