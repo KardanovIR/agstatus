@@ -262,9 +262,10 @@ struct StripState: Equatable {
     /// reading at rest. In the pass that brings a change that rolls, before
     /// `receive` has heard of it, the strip that it is about to be, at its
     /// start: the old reading still in the window and the new one under it,
-    /// so the new word is never drawn at rest first.
-    func shown(for reading: CardReading, rolls: Bool) -> [ReadingSlot] {
-        guard slots.isEmpty, reading != last, rolls else { return slots }
+    /// so the new word is never drawn at rest first. `rolls` is asked only
+    /// then: a pass that changes nothing about the reading asks nothing.
+    func shown(for reading: CardReading, rolls: () -> Bool) -> [ReadingSlot] {
+        guard slots.isEmpty, reading != last, rolls() else { return slots }
         return [ReadingSlot(id: nextSlot, reading: last), ReadingSlot(id: nextSlot + 1, reading: reading)]
     }
 
@@ -359,7 +360,7 @@ struct RollingReading<Cell: View>: View {
     }
 
     var body: some View {
-        let shown = strip.shown(for: reading, rolls: rolls(strip.going, to: reading))
+        let shown = strip.shown(for: reading) { rolls(strip.going, to: reading) }
         cell(reading)
             .opacity(shown.isEmpty ? 1 : 0)
             .overlay(alignment: .topLeading) {
@@ -629,12 +630,12 @@ enum KanbanReading {
     private static func verifyStrip() {
         let a = fresh(.planning), b = fresh(.coding), c = fresh(.testing)
         var strip = StripState(a)
-        assert(strip.shown(for: a, rolls: true).isEmpty, "at rest it is the reading")
+        assert(strip.shown(for: a) { true }.isEmpty, "at rest it is the reading")
         // In the pass that brings B, before it is heard: the strip it will be.
-        let pending = strip.shown(for: b, rolls: true)
+        let pending = strip.shown(for: b) { true }
         assert(pending.map(\.reading) == [a, b], "the new word is never drawn at rest first")
         assert(strip.receive(b, rolls: true, at: 10), "a roll sets off")
-        assert(strip.slots == pending && strip.shown(for: b, rolls: true) == pending,
+        assert(strip.slots == pending && strip.shown(for: b) { true } == pending,
                "and is the strip the pass drew, place for place")
         // C mid-roll, B in view: it carries on to C.
         assert(strip.receive(c, rolls: true, at: 10.2) && strip.slots.map(\.reading) == [a, b, c], "on to C")
