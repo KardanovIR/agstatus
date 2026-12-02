@@ -947,60 +947,151 @@ private extension AccessibilityCustomContentKey {
 /// carries it, and the full phrasing survives in the accessibility label and
 /// the context menu, where width is free.
 private struct FocusControl: View {
+    /// What of the control is drawn, and how. Off the kanban it is one piece.
+    /// A kanban card places its two buttons apart, so that neither's touch
+    /// area reaches the other's: Focus in the room left for it, and Resume
+    /// on a line of its own (`SessionCardView.card`).
+    enum Part {
+        case rail
+        case focus(FocusForm)
+        case resume
+    }
+
     @Environment(SessionStore.self) private var store
     let session: Session
+    var part = Part.rail
 
     private var host: Host? { session.host }
     private var online: Bool { host.map { store.isMachineOnline($0.machine.id) } ?? false }
     private var state: SessionStore.FocusState? { store.focus[session.id] }
 
     var body: some View {
-        // Stacked, not side by side. The rail is one button wide; Resume
-        // sitting next to Focus would double that width and take it from the
-        // name. Resume is also the rare one — it is only offered once a
-        // session has ended — so it goes above, out of the thumb's path.
-        VStack(alignment: .trailing, spacing: Theme.Space.xxs) {
-            // Both spelled out as an icon beside a Text rather than as a
-            // `Label`. In a rail sized by its own content, SwiftUI resolved the
-            // Label to its icon alone and the word silently vanished — the
-            // button rendered as an unlabelled glyph. An HStack cannot be
-            // re-styled away by the environment.
+        switch part {
+        case .rail:
+            // Stacked, not side by side. The rail is one button wide; Resume
+            // sitting next to Focus would double that width and take it from the
+            // name. Resume is also the rare one — it is only offered once a
+            // session has ended — so it goes above, out of the thumb's path.
+            VStack(alignment: .trailing, spacing: Theme.Space.xxs) {
+                if state?.resumeOffered == true {
+                    resume(.rail)
+                }
+                focus(.rail)
+            }
+            .fixedSize()
+        case .focus(let form):
+            focus(form)
+                .fixedSize()
+                // Laid out at the size it draws, which is the room it was
+                // left. What it reaches past that is still its own frame:
+                // taps land there, and VoiceOver draws its cursor round it.
+                .padding(.vertical, -form.reach)
+        case .resume:
             if state?.resumeOffered == true {
-                Button { send(.resume) } label: {
-                    HStack(spacing: Theme.Space.xxs) {
-                        Image(systemName: "play.circle.fill")
-                        Text("Resume")
-                    }
-                }
-                .buttonStyle(FocusButtonStyle())
-                .disabled(!online)
-                // The word on the button, and not the glyph's own name first.
-                .accessibilityLabel("Resume")
+                resume(.low)
+                    .fixedSize()
             }
-            Button { send(.focus) } label: {
-                HStack(spacing: Theme.Space.xxs) {
-                    Image(systemName: "macwindow.on.rectangle")
-                    Text("Focus")
-                }
-            }
-            .buttonStyle(FocusButtonStyle())
-            .disabled(!online)
-            // Starts with the word on the button (WCAG 2.5.3, label in name):
-            // Voice Control's "Tap Focus" finds it, and a sighted VoiceOver
-            // user hears what they see. The sentence after it says what the
-            // word does.
-            .accessibilityLabel(
-                online && host != nil
-                    ? "Focus, bring to front on \(store.machineLabel(for: host!))"
-                    : "Focus, bring to front"
-            )
-            .accessibilityInputLabels(["Focus", "Bring to front"])
         }
-        .fixedSize()
+    }
+
+    private func resume(_ form: FocusForm) -> some View {
+        Button { send(.resume) } label: {
+            Self.face(form, glyph: "play.circle.fill", word: "Resume")
+        }
+        .buttonStyle(FocusButtonStyle(form: form))
+        .disabled(!online)
+        // The word on the button, and not the glyph's own name first.
+        .accessibilityLabel("Resume")
+    }
+
+    private func focus(_ form: FocusForm) -> some View {
+        Button { send(.focus) } label: {
+            Self.face(form)
+        }
+        .buttonStyle(FocusButtonStyle(form: form))
+        .disabled(!online)
+        // Starts with the word on the button (WCAG 2.5.3, label in name):
+        // Voice Control's "Tap Focus" finds it, and a sighted VoiceOver
+        // user hears what they see. The sentence after it says what the
+        // word does.
+        .accessibilityLabel(
+            online && host != nil
+                ? "Focus, bring to front on \(store.machineLabel(for: host!))"
+                : "Focus, bring to front"
+        )
+        .accessibilityInputLabels(["Focus", "Bring to front"])
+    }
+
+    /// A button's glyph and word, Focus's unless it is given others.
+    ///
+    /// Spelled out as an icon and a Text rather than as a `Label`. In a rail
+    /// sized by its own content, SwiftUI resolved the Label to its icon alone
+    /// and the word silently vanished — the button rendered as an unlabelled
+    /// glyph. A stack cannot be re-styled away by the environment.
+    @ViewBuilder
+    static func face(_ form: FocusForm, glyph: String = "macwindow.on.rectangle",
+                     word: String = "Focus") -> some View {
+        switch form {
+        case .rail, .low:
+            HStack(spacing: Theme.Space.xxs) {
+                Image(systemName: glyph)
+                Text(word)
+            }
+        case .key:
+            VStack(spacing: 2) {
+                Image(systemName: glyph).font(.body.weight(.medium))
+                Text(word)
+            }
+        }
     }
 
     private func send(_ type: CommandType) {
         Task { await store.sendCommand(type, for: session) }
+    }
+}
+
+/// How Focus and Resume are drawn. Every form is at least 44pt tall to the
+/// touch.
+private enum FocusForm {
+    /// In the rail: 44pt tall, all of it drawn.
+    case rail
+    /// On a wide kanban card, and on Resume's line on either: 32pt of it
+    /// drawn. With the state over it that is a rail about as tall as one
+    /// line of name and one of message, where 44 would set the height of
+    /// most cards. The rest is clear, half above and half below, and presses
+    /// like what is drawn.
+    case low
+    /// On a narrow kanban card: the glyph over the word, 50 by 44pt, all of
+    /// it drawn.
+    case key
+
+    /// How far the button reaches past what it draws, above and below.
+    var reach: CGFloat { self == .low ? 6 : 0 }
+
+    /// What is drawn above and below its words at the least, which larger
+    /// text makes the button taller by.
+    var air: CGFloat {
+        switch self {
+        case .rail: 0
+        case .low: 6
+        case .key: Theme.Space.xxs
+        }
+    }
+}
+
+private extension View {
+    /// Focus's or Resume's type and size: what its surface is drawn at, and
+    /// what a kanban card leaves room for. Each form is a least size and
+    /// grows with its text.
+    func focusFrame(_ form: FocusForm) -> some View {
+        font(form == .key ? .caption2.weight(.semibold) : .subheadline.weight(.semibold))
+            .lineLimit(1)
+            // 12 rather than 16: every point of the rail's width is a point
+            // taken off the name and the message beside it. The 44pt height is
+            // what makes this a comfortable target, not the side padding.
+            .padding(.horizontal, form == .key ? Theme.Space.xs : Theme.Space.sm)
+            .padding(.vertical, form.air)
+            .frame(minWidth: form == .key ? 50 : nil, minHeight: form == .low ? 32 : 44)
     }
 }
 
@@ -1141,20 +1232,16 @@ private struct FocusStatusLine: View {
 ///
 /// 44pt because it is tapped one-handed, often while walking away from the
 /// desk, and because the action reaches across to another machine and moves a
-/// window: a mis-tap is not free.
+/// window: a mis-tap is not free. Where less than that is drawn, the rest is
+/// part of the button's frame and of its shape (`FocusForm.low`).
 private struct FocusButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    var form = FocusForm.rail
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.subheadline.weight(.semibold))
-            .lineLimit(1)
+            .focusFrame(form)
             .foregroundStyle(isEnabled ? Theme.textPrimary : Theme.textTertiary)
-            // 12 rather than 16: every point of the rail's width is a point
-            // taken off the name and the message beside it. The 44pt height is
-            // what makes this a comfortable target, not the side padding.
-            .padding(.horizontal, Theme.Space.sm)
-            .frame(minHeight: 44)
             .background(
                 RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
                     .fill(configuration.isPressed ? Theme.cardBorder : Theme.raised)
@@ -1163,7 +1250,12 @@ private struct FocusButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
                     .strokeBorder(Theme.cardBorder)
             )
-            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+            .padding(.vertical, form.reach)
+            // Square on the kanban, where the card answers right up to the
+            // button's edges. With the rounded shape SwiftUI gave the button
+            // every tap up to 16pt outside it, on the words beside it too:
+            // measured, a tap at a time. With this one it ends at its edges.
+            .contentShape(RoundedRectangle(cornerRadius: form == .rail ? Theme.Radius.md : 0, style: .continuous))
             .opacity(isEnabled ? 1 : 0.5)
     }
 }
