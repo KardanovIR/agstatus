@@ -1272,7 +1272,7 @@ final class SessionStore {
 /// three frames, and the cards in the air stood still and then jumped. One
 /// that moved cards also sent them off while others were in the air, or
 /// turned one round in mid-air. Waiting, a card lands, and then sets off
-/// again.
+/// again, and the cards it moves set off together, in turn (`MoveCues`).
 ///
 /// It waits while cards are in flight, and is applied in the order it came
 /// when they land, at most `longest` after the first of it began to wait.

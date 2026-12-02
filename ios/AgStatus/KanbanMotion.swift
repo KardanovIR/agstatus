@@ -2,18 +2,351 @@
 //  KanbanMotion.swift
 //  AgStatus
 //
-//  How cards stand and move on the iPad's kanban board: one Layout over one
-//  flat list of cards, the modifiers that carry a card from one column to
-//  another as one solid piece, the one rule for which changes move
-//  (`MoveGate`), what waits for cards in flight (`CardFlights`), and what the
-//  Layout's places say about which cards can be read (`CardSight`). Each
-//  non-obvious modifier has its reason beside it; docs/design/ipad-kanban.md
-//  has the summary. Only the kanban uses this.
+//  How cards stand and move on the iPad's kanban board: the numbers it moves
+//  by (`KanbanMotion`), when each card sets off (`MoveCues`), one Layout over
+//  one flat list of cards, the one rule for which changes move (`MoveGate`),
+//  what waits for cards in flight (`CardFlights`), the modifiers that lift a
+//  card, carry it to another column as one solid piece and set it down, and
+//  what the Layout's places say about which cards can be read (`CardSight`).
+//  Each non-obvious modifier has its reason beside it;
+//  docs/design/ipad-kanban.md has the summary. Only the kanban uses this, but
+//  for `eases`, which does nothing anywhere else.
 //
 
 import Observation
 import QuartzCore
 import SwiftUI
+import UIKit
+
+// MARK: - The numbers
+
+/// Everything about the movement that is a number, to be tuned here and
+/// nowhere else. In seconds and points. A time runs from the update that
+/// moves the cards, unless it says otherwise.
+enum KanbanMotion {
+    // The card that changes column. It is lifted, carried across and set down.
+
+    /// How long it is carried.
+    static let carry: TimeInterval = 0.80
+    /// When it is within half a point of its place, however far it came. The
+    /// rest of `carry` cannot be seen, and everything around it is at rest
+    /// by then too.
+    static let landed: TimeInterval = 0.72
+    /// Cards that change column in one update set off this far apart…
+    static let launchGap: TimeInterval = 0.07
+    /// …one after another, up to this many. Any more go with the last.
+    static let launches = 4
+
+    /// How much larger it is when it is lifted, and how far its top edge has
+    /// gone up. In the top row that edge is 8pt under the heading's rule,
+    /// where the scroll view would cut the card off.
+    static let growth: Double = 0.03
+    static let rise: CGFloat = 6.5
+    /// It takes `lift` to go up, and starts back down at `hold`, taking
+    /// `setDown`, so that it is down as it lands.
+    static let lift: TimeInterval = 0.20
+    static let hold: TimeInterval = 0.30
+    static let setDown: TimeInterval = 0.48
+
+    /// Two shadows, as a thing held over a desk has: a close, tight one that
+    /// draws its edge over a card of its own colour, and a wide, soft one
+    /// under it that says how high it is.
+    static let contactOpacity: Double = 0.5
+    static let contactRadius: CGFloat = 2.5
+    static let contactDrop: CGFloat = 1
+    static let castOpacity: Double = 0.65
+    static let castRadius: CGFloat = 17
+    static let castDrop: CGFloat = 11
+
+    /// The mark on its edge where it lands: when it starts to show, which is
+    /// once the card has landed, and how long it takes to come and to go.
+    static let mark: TimeInterval = 0.74
+    static let markRise: TimeInterval = 0.10
+    static let markFall: TimeInterval = 0.80
+    static let markWidth: CGFloat = 1
+    /// A card that sets off again takes this long to lose a mark it wears.
+    static let markLoss: TimeInterval = 0.12
+    /// Under Reduce Motion nothing else says where a card went, so the mark
+    /// is there at once and stays this long.
+    static let markHeld: TimeInterval = 3
+
+    // The cards around it.
+
+    /// How long they take, whether they part for a card that has come or
+    /// close up after one that has gone.
+    static let shift: TimeInterval = 0.56
+    /// Where they part, each sets off a moment after the one above it, so
+    /// that the gap between the two narrows on the way by this much, of 12,
+    /// and no more. In points, because the gap narrows by as far as a card
+    /// goes in that moment, and the taller the card that has come, the faster
+    /// they go. With 10 ms between them, two cards that made room for one
+    /// with its subagents open overlapped.
+    static let squeeze: Double = 4.5
+    /// The longest that moment is, and how long after the first card the
+    /// last of them sets off, at most.
+    static let ripple: TimeInterval = 0.012
+    static let rippleLimit: TimeInterval = 0.15
+    /// Where they close up, they wait this long for the card to clear, and
+    /// go together (`MoveCues.closing`).
+    static let clearance: TimeInterval = 0.12
+
+    // A card that comes to the board, or leaves it.
+
+    /// A new card waits for the cards above it to start clearing its place,
+    /// then fades in as it settles into it, from a little smaller and a
+    /// little higher.
+    static let comeWait: TimeInterval = 0.10
+    static let come: TimeInterval = 0.50
+    static let comeScale: Double = 0.95
+    static let comeDrop: CGFloat = 10
+    /// A card that goes fades, and then its gap closes. In between, the board
+    /// lets go of the card's views, and counts its cards again, each in a
+    /// frame of its own, about 170 and 250 ms after the update, that took 11
+    /// to 26 ms in the simulator. The gap waits for both, so that nothing is
+    /// moving when they come.
+    static let leave: TimeInterval = 0.12
+    static let gapAfterLeave: TimeInterval = 0.25
+
+    // Colour, and a heading's count.
+
+    /// How long a card's surface and its edge take to go from one state's
+    /// colour to the next one's.
+    static let colour: TimeInterval = 0.40
+    /// How long a heading's count takes to roll to a new one.
+    static let roll: TimeInterval = 0.35
+
+    /// How far along its way a card is, `u` of the time along: 0 to 1, at a
+    /// speed that goes as u²(1 − u)⁴, up to `peak`. It starts from rest and
+    /// gathers speed softly, so a slow first frame, which is the one the news
+    /// is drawn in, costs it less than a point. Then it lands long and calm,
+    /// and never goes past its place.
+    ///
+    /// A spring with no bounce cannot do all that. To have gone less than
+    /// half its way at 200 ms it needs a delay, and then it sets off seven
+    /// times as hard and still comes to rest at least 140 ms later.
+    /// Interrupted, a delayed spring also stops, and starts again.
+    static func glide(_ u: Double) -> Double {
+        if u <= 0 { return 0 }
+        if u >= 1 { return 1 }
+        return u * u * u * (35 + u * (-105 + u * (126 + u * (-70 + u * 15))))
+    }
+
+    /// The highest speed on `glide`, for a move of 1pt in 1s.
+    static let peak = 2.305
+
+    /// The same at both ends, for things that only come up.
+    static func ease(_ u: Double) -> Double {
+        if u <= 0 { return 0 }
+        if u >= 1 { return 1 }
+        return u * u * u * (10 + u * (-15 + u * 6))
+    }
+}
+
+/// A move on `KanbanMotion.glide`.
+///
+/// Interrupted, which happens only when something cannot wait for cards in
+/// flight to land (`HeldFrames`), it is not replaced. SwiftUI has the new one
+/// start from where the old one is, frame by frame, and take over as it goes,
+/// and since every one starts from rest, a card that is turned round keeps its
+/// speed and loses it smoothly.
+private struct Glide: CustomAnimation {
+    var after: TimeInterval = 0
+    let duration: TimeInterval
+    /// How many cards set off before it, in a ripple.
+    var place = 0
+
+    nonisolated func animate<V: VectorArithmetic>(value: V, time: TimeInterval,
+                                                  context: inout AnimationContext<V>) -> V? {
+        let u = (time - after - ripple(for: value.magnitudeSquared.squareRoot())) / duration
+        return u < 1 ? value.scaled(by: KanbanMotion.glide(u)) : nil
+    }
+
+    /// How long after the first card this one sets off, to go `distance`
+    /// (`KanbanMotion.squeeze`).
+    private func ripple(for distance: Double) -> TimeInterval {
+        guard place > 0, distance > 0 else { return 0 }
+        let fastest = KanbanMotion.peak * distance / duration
+        return min(Double(place) * min(KanbanMotion.squeeze / fastest, KanbanMotion.ripple), KanbanMotion.rippleLimit)
+    }
+}
+
+/// Something that comes and goes: up from 0 to 1, and back down to 0. How
+/// high a card is.
+///
+/// It animates a count that only ever goes up, one that is never drawn. The
+/// count takes its new value at once, and until the pulse is over it has the
+/// pulse's height added to it. So the count less its value is the height: in
+/// the middle of a pulse, or between two, and exactly nothing at rest, with
+/// nothing to lower it and no way to be left behind.
+///
+/// A pulse that begins during another is joined to it here. Left to itself,
+/// SwiftUI takes the new one from where the count has got to, and lets it
+/// take over, as it does for a move. But a pulse ends where it began, so the
+/// first one would be gone in a frame: a card turned round would drop.
+private struct Pulse: CustomAnimation {
+    let after: TimeInterval
+    let rise: TimeInterval
+    /// From the start of the rise to the start of the fall, so no less than
+    /// `rise`.
+    let hold: TimeInterval
+    let fall: TimeInterval
+
+    private struct Score: AnimationStateKey {
+        struct Value {
+            /// When this pulse began. Joined pulses keep the first one's
+            /// clock, and every time here is on it.
+            var began: TimeInterval = 0
+            /// Those before it that are not over, and when they began.
+            var earlier: [(pulse: Pulse, began: TimeInterval)] = []
+        }
+        static let defaultValue = Value()
+    }
+
+    /// Its own height; nil once it is over.
+    private func height(_ time: TimeInterval) -> Double? {
+        let t = time - after
+        guard t < hold + fall else { return nil }
+        return KanbanMotion.ease(t / rise) - KanbanMotion.glide((t - hold) / fall)
+    }
+
+    /// Its height and the others': never past 1, and the last one's end
+    /// brings it down.
+    private func height(_ time: TimeInterval, _ score: Score.Value) -> Double? {
+        let own = height(time - score.began)
+        var below = 1 - (own ?? 0)
+        var isOver = own == nil
+        for (pulse, began) in score.earlier {
+            guard let height = pulse.height(time - began) else { continue }
+            below *= 1 - height
+            isOver = false
+        }
+        return isOver ? nil : 1 - below
+    }
+
+    nonisolated func animate<V: VectorArithmetic>(value: V, time: TimeInterval,
+                                                  context: inout AnimationContext<V>) -> V? {
+        let size = value.magnitudeSquared.squareRoot()
+        guard size > 0, let height = height(time, context.state[Score.self]) else { return nil }
+        // By its own size, so that this adds the height, 0 to 1, whatever the
+        // count went up by.
+        return value.scaled(by: 1 + height / size)
+    }
+
+    nonisolated func shouldMerge<V: VectorArithmetic>(previous: Animation, value: V, time: TimeInterval,
+                                                      context: inout AnimationContext<V>) -> Bool {
+        guard let previous = previous.base as? Pulse else { return false }
+        var score = context.state[Score.self]
+        score.earlier.removeAll { $0.pulse.height(time - $0.began) == nil }
+        score.earlier.append((previous, score.began))
+        score.began = time
+        context.state[Score.self] = score
+        return true
+    }
+}
+
+// MARK: - Who sets off when
+
+/// What each card does in one move of the board, and how long it waits first.
+/// Worked out with the move and kept with it (`ColumnPlaces.cues`), so that
+/// nothing has to be timed.
+struct MoveCues: Equatable {
+    enum Cue: Equatable {
+        /// It changed column.
+        case carried(after: TimeInterval)
+        /// It makes room for one that has come, or closes a gap. `place` is
+        /// how many cards set off before it, in a ripple.
+        case shifting(after: TimeInterval, place: Int = 0)
+        /// It is new to the board.
+        case arriving
+
+        fileprivate var animation: Animation {
+            switch self {
+            case .carried(let after): Animation(Glide(after: after, duration: KanbanMotion.carry))
+            case .shifting(let after, let place):
+                Animation(Glide(after: after, duration: KanbanMotion.shift, place: place))
+            case .arriving: Animation(Glide(duration: KanbanMotion.shift))
+            }
+        }
+
+        /// When the card sets off, if it changed column.
+        fileprivate var launch: TimeInterval {
+            if case .carried(let after) = self { after } else { 0 }
+        }
+    }
+
+    /// The cards that change column, part or are new. Every other card that
+    /// moves is closing a gap.
+    private var cues: [String: Cue] = [:]
+    /// When the last card to change column sets off.
+    private var last: TimeInterval = 0
+    /// When every gap starts to close, and the board's height with it
+    /// (`CardColumns.Cache`).
+    ///
+    /// One wait for all of them, and no ripple. A board scrolled to its end
+    /// is held there by its height, so that as the tallest column closes up,
+    /// the cards under the gap stay where they are on the screen. A card that
+    /// set off later than the height, even by 25 ms, was carried down the
+    /// screen first and then came back: by 13pt for the second card under a
+    /// gap, and 26 for the third.
+    private(set) var closing: TimeInterval = 0
+
+    /// Until every card in this move is at rest, or too near it to see.
+    var settles: TimeInterval { last + KanbanMotion.landed }
+
+    init() {}
+
+    /// The move from `old` to `new`: the cards' ids, column by column, top to
+    /// bottom.
+    init(from old: [[String]], to new: [[String]]) {
+        var was: [String: Int] = [:]
+        for (column, ids) in old.enumerated() {
+            for id in ids { was[id] = column }
+        }
+        // The cards that changed column go one after another, in the order
+        // of the columns they are going to. Needs you is the first.
+        for (column, ids) in new.enumerated() {
+            for id in ids where was[id] != nil && was[id] != column {
+                let step = min(cues.count, KanbanMotion.launches - 1)
+                last = Double(step) * KanbanMotion.launchGap
+                cues[id] = .carried(after: last)
+            }
+        }
+        let here = Set(new.joined())
+        if !cues.isEmpty {
+            closing = last + KanbanMotion.clearance
+        } else if was.keys.contains(where: { !here.contains($0) }) {
+            closing = KanbanMotion.gapAfterLeave
+        }
+        for (column, ids) in new.enumerated() {
+            part(ids, in: column, was: was, before: column < old.count ? old[column] : [])
+        }
+    }
+
+    /// Below each card that has come to a column, the cards make room for it,
+    /// the top one first. One with a gap above it to close as well is left to
+    /// close it, with the board's height.
+    private mutating func part(_ ids: [String], in column: Int, was: [String: Int], before: [String]) {
+        let stayed = Set(ids)
+        var closes: Set<String> = []
+        var gap = false
+        for id in before {
+            if !stayed.contains(id) { gap = true } else if gap { closes.insert(id) }
+        }
+        var wait: TimeInterval?
+        var place = 0
+        for id in ids {
+            if was[id] != column {
+                if was[id] == nil { cues[id] = .arriving }
+                wait = min(wait ?? .infinity, self[id].launch)
+            } else if let wait, !closes.contains(id) {
+                cues[id] = .shifting(after: wait, place: place)
+                place += 1
+            }
+        }
+    }
+
+    subscript(id: String) -> Cue { cues[id] ?? .shifting(after: closing) }
+}
 
 private struct CardSlotKey: LayoutValueKey {
     static let defaultValue = CardSlot()
@@ -69,7 +402,7 @@ struct CardColumns: Layout {
     }
 
     /// The height to report, easing from what is showing to what is needed
-    /// while cards fly, on the very curve they fly on.
+    /// while cards fly, on the very curve the gaps close on.
     ///
     /// The cards' positions are animated; a Layout's size is not. When the
     /// tallest column lost a card the content was shorter at once, and a
@@ -86,6 +419,11 @@ struct CardColumns: Layout {
         fileprivate var from: CGFloat = 0
         fileprivate var fromStep = 0.0
         fileprivate var shown: CGFloat = 0
+        /// How fast it was changing, per step, as of the last pass.
+        fileprivate var pace: CGFloat = 0
+        /// Of a move that began in the middle of another: how far past where
+        /// it is going its pace would have taken it, which it has to lose.
+        fileprivate var excess: CGFloat = 0
     }
 
     func makeCache(subviews: Subviews) -> Cache { Cache() }
@@ -100,7 +438,13 @@ struct CardColumns: Layout {
             cache = Cache(track: track, generation: generation, target: height,
                           from: height, fromStep: step, shown: height)
         } else if height != cache.target || generation != cache.generation {
-            // From whatever is showing, at rest or mid-flight.
+            // From whatever is showing, at rest or mid-flight. Mid-flight it
+            // keeps its pace, as the cards do. Without it, a board scrolled
+            // to its end, whose place on the screen is the height's to
+            // decide, stopped in a single frame under cards that had not.
+            let left = CGFloat(Double(generation) - step)
+            let inFlight = step != Double(cache.generation)
+            cache.excess = inFlight ? cache.pace * left - (height - cache.shown) : 0
             cache.from = cache.shown
             cache.fromStep = step
             cache.target = height
@@ -108,9 +452,14 @@ struct CardColumns: Layout {
         }
         // No span — a message that added a line, or a change drawn at once —
         // is drawn.
-        let span = Double(generation) - cache.fromStep
-        let progress = span > 0 ? min(1, max(0, (step - cache.fromStep) / span)) : 1
-        cache.shown = cache.from + (cache.target - cache.from) * progress
+        let span = CGFloat(Double(generation) - cache.fromStep)
+        let u = span > 0 ? min(1, max(0, CGFloat(step - cache.fromStep) / span)) : 1
+        // Straight there. The excess is added on top of that, and lost on the
+        // way: nothing at either end, as steep as itself at the start, and
+        // level at the end.
+        let way = cache.target - cache.from
+        cache.shown = cache.from + way * u + cache.excess * u * (1 - u) * (1 - u)
+        cache.pace = span > 0 ? (way + cache.excess * (1 - u) * (1 - 3 * u)) / span : 0
         return cache.shown
     }
 
@@ -241,16 +590,44 @@ extension EnvironmentValues {
 
 // MARK: - The movement
 
-/// Set on an update in which the board moves cards, where the move is
-/// animated; read inside each card.
-private struct MovesCardsKey: TransactionKey {
+/// What an update does with the cards. Set where the board's order changes,
+/// and read by each card.
+private enum CardMove {
+    /// It moves none.
+    case none
+    /// They are in their new places at once.
+    case drawn
+    /// The same, and a card that changed column is marked where it is now.
+    /// Reduce Motion.
+    case marked
+    /// They move.
+    case carried
+}
+
+private struct CardMoveKey: TransactionKey {
+    static let defaultValue = CardMove.none
+}
+
+/// Whether a card's colours may ease (`eases`): set by the kanban as each
+/// pass may move, and no one else. An environment value rather than a mark
+/// on the transaction, because a value only goes down the board when it
+/// changes. A closure that set it for every update went over every card on
+/// every update, and cost a message 9% more with fifty cards.
+private struct EasesColourKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private extension EnvironmentValues {
+    var easesColour: Bool {
+        get { self[EasesColourKey.self] }
+        set { self[EasesColourKey.self] = newValue }
+    }
+}
+
 private extension Transaction {
-    var movesCards: Bool {
-        get { self[MovesCardsKey.self] }
-        set { self[MovesCardsKey.self] = newValue }
+    var cardMove: CardMove {
+        get { self[CardMoveKey.self] }
+        set { self[CardMoveKey.self] = newValue }
     }
 }
 
@@ -260,44 +637,54 @@ private extension Transaction {
 /// animation the update came in, so the change is drawn.
 private struct CardMoves: ViewModifier {
     let generation: Int
+    let cues: MoveCues
+    /// Whether what this pass changes is news, and whether it may move: they
+    /// differ under Reduce Motion (`MoveGate`).
+    let isLive: Bool
     let moves: Bool
     let flights: CardFlights
 
     func body(content: Content) -> some View {
         content
             .transaction(value: generation) { transaction in
-                transaction.animation = moves ? Self.animation : nil
-                transaction.movesCards = moves
+                transaction.cardMove = moves ? .carried : isLive ? .marked : .drawn
+                // What the board's height moves on, and each card that has
+                // nothing else to move on.
+                transaction.animation = moves ? MoveCues.Cue.shifting(after: cues.closing).animation : nil
             }
+            .environment(\.easesColour, moves)
             .onChange(of: generation) {
-                if moves { flights.setOff(for: Self.settles) }
+                if moves { flights.setOff(for: cues.settles) }
             }
     }
-
-    /// No bounce. `.snappy`, which the board uses elsewhere, has one: over a
-    /// 391pt column change it went 2pt past the column and took a quarter of
-    /// a second to come back. This is `.snappy`'s own pace without it.
-    static let animation = Animation.smooth(duration: 0.4)
-
-    /// How long until the last card is at rest. A spring's duration is not
-    /// how long it takes: over 391pt this one is within a point at 0.52 s and
-    /// still at 0.58.
-    static let settles: TimeInterval = 0.6
 }
 
-extension View {
-    /// On `CardColumns`: its cards move when the board's order changes, if
-    /// this pass may move anything (`MoveGate`), and at no other time.
-    /// Nothing but the columns goes inside it: a heading's count in here
-    /// would cross-fade.
-    func movesCards(when generation: Int, moves: Bool, flights: CardFlights) -> some View {
-        modifier(CardMoves(generation: generation, moves: moves, flights: flights))
-    }
+/// What `travels` puts on a card, as one modifier: SwiftUI compares its
+/// values and leaves a card whose values are the same as it was. Built in
+/// place, with a closure in every transaction, it was run again for every
+/// card on every update: a message cost 9% more, and a move's first frame 17%
+/// more with fifty cards.
+private struct Travels: ViewModifier {
+    let slot: CardSlot
+    let cue: MoveCues.Cue
+    let moves: Bool
+    let lift: Double
+    /// Not a colour: a colour is made anew on every pass, and two of them are
+    /// never seen to be the same.
+    let state: DisplayStatus
+    let lead: CGFloat
+    let id: JumpTarget
 
-    /// On each card in `CardColumns`: it travels as one piece, and stands in
-    /// `slot`. `lead` is the air it carries above itself for a jump.
-    func travels(to slot: CardSlot, lift: Double, lead: CGFloat, id: JumpTarget) -> some View {
-        self
+    func body(content: Content) -> some View {
+        let launch = cue.launch
+        let piece = content
+            // Always there. Made as a card first changed column, it took some
+            // 15 to 20 ms of the frame the card set off in.
+            .overlay {
+                LandingMark(flight: lift, launch: launch, state: state)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             // INSIDE the group: the card's own contents take no part in a
             // move. Its words, tint, badge and height all change in the same
             // update as its column; animated, the old and new message are
@@ -309,7 +696,16 @@ extension View {
             // Done always, the reader's own tap on a subagent list is
             // stripped too: the card is full height at once and the cards
             // under it slide over its rows.
-            .transaction { if $0.movesCards { $0.animation = nil } }
+            //
+            // Its colours ease all the same, from inside this (`eases`).
+            .transaction { if $0.cardMove != .none { $0.animation = nil } }
+            // How it comes, and what it is in the air: each on an animation of
+            // its own. In here, because a scale or an offset outside the
+            // group would resolve the card's position in its place.
+            .modifier(Comes(arrives: moves && cue == .arriving))
+            .modifier(Shadowed(raised: lift, flight: lift))
+            .modifier(Raised(raised: lift, flight: lift).ignoredByLayout())
+            .transaction { $0.raise(after: launch) }
             .padding(.top, lead)
             // OUTSIDE the transaction: this is what moves. SwiftUI animates
             // the position of each text and shape by itself, from the
@@ -318,6 +714,10 @@ extension View {
             // the group the transaction above stops the whole move: every
             // card is in its new place in one frame.
             .geometryGroup()
+            // Outside the group in turn: what each card moves on, in place of
+            // the board's animation.
+            .transaction { if $0.cardMove == .carried { $0.animation = cue.animation } }
+        return piece
             // Outside the lead, so a jump comes to rest that far below the
             // edge (`BoardView.cardStack`).
             .id(id)
@@ -327,13 +727,322 @@ extension View {
             // stays after its card.
             .accessibilityElement(children: .contain)
             .accessibilitySortPriority(slot.readingPriority)
-            // A card that leaves is simply gone and its gap closes. Faded, a
-            // card dismissed in flight keeps flying, over the cards closing
-            // up behind it, with its words over theirs. A new card may fade,
-            // because it is under them (`ColumnPlaces.lift`).
-            .transition(.asymmetric(insertion: .opacity, removal: .identity))
             .layoutValue(key: CardSlotKey.self, value: slot)
-            .zIndex(lift)
+            // Where the card stands among the others, and how it goes. Out
+            // here, where the Layout can see both.
+            .modifier(Aloft(raised: lift, flight: lift, toNeedsYou: slot.column == Lane.needsYou.rawValue))
+            .transaction { $0.raise(after: launch) }
+    }
+}
+
+/// A card that has been lifted is a little larger and a little higher. It
+/// grows from the middle of its top edge, so that edge goes up as far on a
+/// tall card, one with its subagents open, as on any other.
+///
+/// `flight` is the number the card took when it last changed column, and
+/// `raised` starts as the same. What is animated is `raised`, which has the
+/// card's height on top of it for as long as the card is up (`Pulse`).
+///
+/// One transform, rather than `.scaleEffect` and `.offset`. `.offset` is
+/// rounded to whole pixels, so the card went up in steps.
+private struct Raised: GeometryEffect {
+    var raised: Double
+    let flight: Double
+
+    var animatableData: Double {
+        get { raised }
+        set { raised = newValue }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        let height = raised - flight
+        guard height > 0 else { return ProjectionTransform() }
+        let scale = 1 + KanbanMotion.growth * height
+        return ProjectionTransform(CGAffineTransform(
+            a: scale, b: 0, c: 0, d: scale,
+            tx: (1 - scale) * size.width / 2,
+            ty: -KanbanMotion.rise * height
+        ))
+    }
+}
+
+/// The shadow of a card that has been lifted, and nothing at all under one
+/// that has not (`Raised`).
+private struct Shadowed: ViewModifier, Animatable {
+    var raised: Double
+    let flight: Double
+
+    var animatableData: Double {
+        get { raised }
+        set { raised = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let height = raised - flight
+        content.background {
+            if height > 0 { LiftShadow(height: height) }
+        }
+    }
+}
+
+/// Cast by the card's own rounded shape: a shadow on the card would be cast
+/// by its words too. The shape is a point smaller than the card, so that none
+/// of its black shows around the card's edge.
+private struct LiftShadow: View {
+    let height: Double
+
+    private var contact: ShadowStyle {
+        .drop(color: .black.opacity(KanbanMotion.contactOpacity * height),
+              radius: KanbanMotion.contactRadius,
+              y: KanbanMotion.contactDrop)
+    }
+
+    private var cast: ShadowStyle {
+        .drop(color: .black.opacity(KanbanMotion.castOpacity * height),
+              radius: KanbanMotion.castRadius,
+              y: KanbanMotion.castDrop * height)
+    }
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
+            .inset(by: 1)
+            .fill(.black.shadow(contact).shadow(cast))
+    }
+}
+
+/// Holds a card that has been lifted above every card that has not, and one
+/// going to Needs you above any other that has (`Raised`).
+///
+/// For as long as the card is up and no longer, with nothing to lower it.
+/// Its resting place among the others is its own (`ColumnPlaces.lift`).
+private struct Aloft: ViewModifier, Animatable {
+    var raised: Double
+    let flight: Double
+    let toNeedsYou: Bool
+
+    var animatableData: Double {
+        get { raised }
+        set { raised = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let isUp = raised > flight
+        content
+            .transition(.goes(atOnce: isUp))
+            // Far past any number of cards that have changed column.
+            .zIndex(isUp ? flight + (toNeedsYou ? 2_000_000 : 1_000_000) : flight)
+    }
+}
+
+/// A card that leaves the board fades quickly where it stood, and then its
+/// gap closes. One in the air is gone at once: fading, it went on flying,
+/// with its words over the other cards'.
+///
+/// It changes opacity and nothing else. A transition goes outside everything
+/// else on the card, and a scale or an offset out there would resolve the
+/// card's position in place of `.geometryGroup()`, so the card would travel
+/// on the wrong animation. Nor can a transition ask the card to do it. What
+/// it puts in the environment never reaches the card.
+private struct Gone: ViewModifier, Animatable {
+    var gone: Double
+    let atOnce: Bool
+
+    var animatableData: Double {
+        get { gone }
+        set { gone = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.opacity(gone > 0 && atOnce ? 0 : 1 - gone)
+    }
+}
+
+/// `Gone` on an animation of its own: the board's would wait for the cards
+/// around it.
+private struct Goes: ViewModifier {
+    let gone: Double
+    let atOnce: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(Gone(gone: gone, atOnce: atOnce))
+            .transaction {
+                if $0.cardMove == .carried { $0.animation = .easeOut(duration: KanbanMotion.leave) }
+            }
+    }
+}
+
+private extension AnyTransition {
+    /// A card that comes has its own way in (`Comes`).
+    static func goes(atOnce: Bool) -> AnyTransition {
+        .asymmetric(insertion: .identity,
+                    removal: .modifier(active: Goes(gone: 1, atOnce: atOnce),
+                                       identity: Goes(gone: 0, atOnce: atOnce)))
+    }
+}
+
+/// A new card fades in as it settles into its place, under the cards that
+/// part for it. From the card's own state, since a transition could not move
+/// it (`Gone`), and only where the board is moving as the card comes. One
+/// that does not arrive has been there from the start.
+private struct Comes: ViewModifier {
+    @State private var isHere: Bool
+
+    init(arrives: Bool) { _isHere = State(initialValue: !arrives) }
+
+    private static let animation = Animation(Glide(after: KanbanMotion.comeWait, duration: KanbanMotion.come))
+
+    func body(content: Content) -> some View {
+        content
+            .animation(Self.animation) {
+                $0
+                    .opacity(isHere ? 1 : 0)
+                    .modifier(Settles(left: isHere ? 0 : 1).ignoredByLayout())
+            }
+            .onAppear { isHere = true }
+    }
+}
+
+/// How much of its way in a new card has left to go (`Comes`).
+private struct Settles: GeometryEffect {
+    var left: Double
+
+    var animatableData: Double {
+        get { left }
+        set { left = newValue }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        guard left > 0 else { return ProjectionTransform() }
+        let scale = 1 - (1 - KanbanMotion.comeScale) * left
+        return ProjectionTransform(CGAffineTransform(
+            a: scale, b: 0, c: 0, d: scale,
+            tx: (1 - scale) * size.width / 2,
+            ty: (1 - scale) * size.height / 2 - KanbanMotion.comeDrop * left
+        ))
+    }
+}
+
+/// The mark where a card has landed: its edge in its state's full ink, which
+/// goes back, once, to the edge it has. Drawn exactly over that edge, so that
+/// only a colour changes.
+///
+/// By Core Animation, and not SwiftUI, so that nothing runs in the app while
+/// it is there. For as long as SwiftUI animates anything, every frame goes
+/// over all of the board that could be animated, however little of it is. A
+/// mark fading took 2.5 ms of the main thread a frame with nine cards and 4
+/// with fifty, for nearly a second after every move, and under Reduce Motion
+/// would have for three. What this costs instead is a view on every card,
+/// which every update has to pass: in the simulator, 3 to 25% more
+/// instructions for a message, and no more time on the main thread than the
+/// noise. The updates that come while cards fly wait for them to land.
+private struct LandingMark: UIViewRepresentable {
+    /// Changes each time the card changes column (`ColumnPlaces.lift`).
+    let flight: Double
+    /// How long after the update the card sets off.
+    let launch: TimeInterval
+    /// What the card wears, whose ink the mark is drawn in.
+    let state: DisplayStatus
+
+    /// With its count from the start: a card's view that has only just been
+    /// made has not just landed.
+    func makeUIView(context: Context) -> MarkView { MarkView(flight: flight) }
+
+    func updateUIView(_ view: MarkView, context: Context) {
+        view.mark(flight, in: state, move: context.transaction.cardMove, after: launch)
+    }
+}
+
+private final class MarkView: UIView {
+    private var flight: Double
+    private var state: DisplayStatus?
+
+    override class var layerClass: AnyClass { CAShapeLayer.self }
+    private var edge: CAShapeLayer { layer as! CAShapeLayer }
+
+    init(flight: Double) {
+        self.flight = flight
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        accessibilityElementsHidden = true
+        edge.fillColor = nil
+        edge.lineWidth = KanbanMotion.markWidth
+        edge.opacity = 0
+    }
+
+    required init?(coder: NSCoder) { fatalError("never in a storyboard") }
+
+    /// The line the card's own edge is, which is `.strokeBorder`'s.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        edge.path = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
+            .inset(by: KanbanMotion.markWidth / 2)
+            .path(in: bounds)
+            .cgPath
+    }
+
+    fileprivate func mark(_ flight: Double, in state: DisplayStatus, move: CardMove, after launch: TimeInterval) {
+        if state != self.state {
+            self.state = state
+            edge.strokeColor = UIColor(Theme.color(for: state)).cgColor
+        }
+        guard flight != self.flight else { return }
+        self.flight = flight
+        // A card that sets off again loses the mark it wears, or the one it
+        // was going to: it has not landed there after all.
+        let showing = edge.presentation()?.opacity ?? 0
+        edge.removeAllAnimations()
+        if showing > 0 { play([showing, 0], at: [0, 1], for: KanbanMotion.markLoss, after: 0) }
+        switch move {
+        case .none, .drawn:
+            break
+        case .marked:
+            // At once, and for long enough to be found.
+            play([1, 1, 0], at: [0, 0.9, 1], for: KanbanMotion.markHeld, after: 0)
+        case .carried:
+            let length = KanbanMotion.markRise + KanbanMotion.markFall
+            play([0, 1, 0], at: [0, KanbanMotion.markRise / length, 1], for: length,
+                 after: launch + KanbanMotion.mark)
+        }
+    }
+
+    /// The opacity itself stays at nothing, so there is nothing to put back.
+    private func play(_ values: [Float], at times: [Double], for duration: TimeInterval, after wait: TimeInterval) {
+        let animation = CAKeyframeAnimation(keyPath: #keyPath(CALayer.opacity))
+        animation.values = values
+        animation.keyTimes = times.map { NSNumber(value: $0) }
+        // Each step starts and ends at rest, and goes back for longer than it
+        // comes.
+        animation.timingFunctions = zip(values, values.dropFirst()).map { from, to in
+            to < from ? CAMediaTimingFunction(controlPoints: 0.4, 0, 0.2, 1) : CAMediaTimingFunction(name: .easeOut)
+        }
+        animation.duration = duration
+        animation.beginTime = edge.convertTime(CACurrentMediaTime(), from: nil) + wait
+        edge.add(animation, forKey: nil)
+    }
+}
+
+extension View {
+    /// On `CardColumns`: its cards move when the board's order changes, as
+    /// `cues` has them set off, if this pass may move anything (`MoveGate`),
+    /// and at no other time. Nothing but the columns goes inside it: a
+    /// heading's count in here would cross-fade.
+    func movesCards(when generation: Int, cues: MoveCues, isLive: Bool, moves: Bool,
+                    flights: CardFlights) -> some View {
+        modifier(CardMoves(generation: generation, cues: cues, isLive: isLive, moves: moves, flights: flights))
+    }
+
+    /// On each card in `CardColumns`: it travels as one piece, as `cue` says,
+    /// and stands in `slot`.
+    ///
+    /// `lift` is where it stands among the others, and changes each time the
+    /// card changes column, which is what lifts it and marks it. `state` is
+    /// what the card wears, for the mark's colour. `moves` is whether this
+    /// pass may move anything, and `lead` is the air the card carries above
+    /// itself for a jump.
+    func travels(to slot: CardSlot, cue: MoveCues.Cue, moves: Bool, lift: Double, state: DisplayStatus,
+                 lead: CGFloat, id: JumpTarget) -> some View {
+        modifier(Travels(slot: slot, cue: cue, moves: moves, lift: lift, state: state, lead: lead, id: id))
     }
 
     /// On the heading VoiceOver reads for `lane`, in `CardColumns`: it stands
@@ -343,6 +1052,62 @@ extension View {
         return self
             .accessibilitySortPriority(slot.readingPriority)
             .layoutValue(key: CardSlotKey.self, value: slot)
+    }
+}
+
+private extension Transaction {
+    /// Lifts a card that sets off after `launch`, and sets it down as it
+    /// lands.
+    mutating func raise(after launch: TimeInterval) {
+        guard cardMove == .carried else { return }
+        animation = Animation(Pulse(after: launch, rise: KanbanMotion.lift, hold: KanbanMotion.hold,
+                                    fall: KanbanMotion.setDown))
+    }
+}
+
+// MARK: - Colour
+
+/// What fills or draws a card, in a colour that can be eased.
+private struct Tint: ViewModifier, Animatable {
+    var colour: Color.Resolved
+
+    var animatableData: Color.Resolved.AnimatableData {
+        get { colour.animatableData }
+        set { colour.animatableData = newValue }
+    }
+
+    func body(content: Content) -> some View { content.foregroundStyle(Color(colour)) }
+}
+
+/// Every colour is resolved here, so that all that changes in an update is
+/// `Tint`'s, and only it is given the animation. The shape's own size and
+/// place are the card's to animate, or not: given the animation too, a card
+/// that gained a line grew out from under its own words. A
+/// `.foregroundStyle` alone, in the same place, does not ease at all.
+private struct EasedColour: ViewModifier {
+    @Environment(\.self) private var environment
+    @Environment(\.easesColour) private var eases
+    let colour: Color
+    let isStale: Bool
+
+    private static let animation = Animation(Glide(duration: KanbanMotion.colour))
+
+    func body(content: Content) -> some View {
+        content.transaction {
+            // Going stale is not news: it is drawn (`SessionCardView.card`).
+            if eases && !isStale { $0.animation = Self.animation }
+        } body: {
+            $0.modifier(Tint(colour: colour.resolve(in: environment)))
+        }
+    }
+}
+
+extension View {
+    /// On a shape drawn in its foreground colour, on a card: it is drawn in
+    /// `colour`, and on the kanban eases from one to the next. Nothing else
+    /// about it does, and off the kanban nothing does at all.
+    func eases(to colour: Color, isStale: Bool) -> some View {
+        modifier(EasedColour(colour: colour, isStale: isStale))
     }
 }
 

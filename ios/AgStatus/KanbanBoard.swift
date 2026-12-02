@@ -200,7 +200,7 @@ struct ColumnHeading: View, Equatable {
     /// 16pt at the default text size.
     private static let titleFont = Font.callout.weight(.semibold)
 
-    private static let roll = Animation.smooth(duration: 0.35)
+    private static let roll = Animation.smooth(duration: KanbanMotion.roll)
 
     /// oklch(58% 0.012 155), what the web's emphatic hairline goes to under
     /// the same setting (`--ink-700`, public/tokens.css): 4.5:1 on the

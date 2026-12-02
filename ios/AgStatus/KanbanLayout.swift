@@ -218,6 +218,8 @@ struct ColumnPlaces: Equatable {
     /// where every card is drawn and none of this: that is a re-flow, and is
     /// drawn.
     private(set) var generation = 0
+    /// How the cards set off in the move that made `generation`.
+    private(set) var cues = MoveCues()
 
     /// The places with every card on the board in one.
     func resolved(for sessions: [Session]) -> ColumnPlaces {
@@ -244,7 +246,10 @@ struct ColumnPlaces: Equatable {
                                             lift: crosses ? next.arrivals : old?.lift ?? 0)
         }
         next.columns = Lane.allCases.map { next.order($0, of: sessions) }
-        if next.columns != columns { next.generation += 1 }
+        if next.columns != columns {
+            next.generation += 1
+            next.cues = MoveCues(from: columns, to: next.columns)
+        }
         return next
     }
 
@@ -430,6 +435,7 @@ extension Lane {
         verifyCounts()
         verifyHidden()
         verifyGate()
+        verifyCues()
     }
 
     private static func card(_ id: String, _ status: AgentStatus = .coding, in folder: String = "api",
@@ -871,6 +877,40 @@ extension Lane {
                 assert(away.blocked == there.blocked, "the bar changed whether it is needed, scrolled \(offset)")
             }
         }
+    }
+
+    /// Who sets off when, and who waits for whom (`MoveCues`).
+    private static func verifyCues() {
+        let before = [["a", "b"], ["c", "d", "e", "f"], ["g", "h"]]
+
+        // A block. The cards it lands on part at once, from the top, and the
+        // ones it leaves wait for it to clear, and go together.
+        var cues = MoveCues(from: before, to: [["d", "a", "b"], ["c", "e", "f"], ["g", "h"]])
+        assert(cues["d"] == .carried(after: 0))
+        assert(cues["a"] == .shifting(after: 0, place: 0) && cues["b"] == .shifting(after: 0, place: 1))
+        assert(cues["e"] == .shifting(after: KanbanMotion.clearance) && cues["f"] == cues["e"])
+        assert(cues.closing == KanbanMotion.clearance && cues.settles == KanbanMotion.landed)
+
+        // Six at once, for the columns they go to: Needs you's first, and no
+        // more than four steps. Every gap waits for the last to set off.
+        cues = MoveCues(from: before, to: [["e", "g"], ["a", "h"], ["b", "c", "d", "f"]])
+        let launches = ["e", "g", "a", "h", "b", "c"].map { cues[$0] }
+        assert(launches == [0, 1, 2, 3, 3, 3].map { .carried(after: Double($0) * KanbanMotion.launchGap) },
+               "four steps, Needs you first")
+        assert(cues.closing == 3 * KanbanMotion.launchGap + KanbanMotion.clearance)
+
+        // A card that has both come above it and gone from above it goes with
+        // the board's height, and the ones between the two part.
+        cues = MoveCues(from: before, to: [["a", "b"], ["g", "c", "e", "f"], ["d", "h"]])
+        assert(cues["c"] == .shifting(after: 0, place: 0), "only a card has come above it")
+        assert(cues["e"] == .shifting(after: cues.closing), "one has gone from above it too")
+
+        // A new card, for which the cards under it part, and one that goes,
+        // which goes before its gap closes.
+        cues = MoveCues(from: before, to: [["n", "a", "b"], ["c", "d", "e", "f"], ["g", "h"]])
+        assert(cues["n"] == .arriving && cues["a"] == .shifting(after: 0, place: 0) && cues.closing == 0)
+        cues = MoveCues(from: before, to: [["b"], ["c", "d", "e", "f"], ["g", "h"]])
+        assert(cues["b"] == .shifting(after: KanbanMotion.gapAfterLeave))
     }
 
     /// Which changes move, and which are drawn at once.

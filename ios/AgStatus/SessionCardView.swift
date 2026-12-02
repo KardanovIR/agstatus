@@ -223,15 +223,9 @@ struct SessionCardView: View {
         // Except on a stale card, which is drawn untinted, on the plain card
         // and its plain edge: the board can no longer vouch for the state the
         // tint would claim (Theme.cardSurface).
-        .background(
-            RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
-                .fill(Theme.cardSurface(for: display, stale: stale))
-        )
+        .background { surface(stale: stale) }
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
-                .strokeBorder(Theme.cardEdge(for: display, stale: stale))
-        )
+        .overlay { edge(stale: stale) }
         // No glow. A lit halo is the trading-terminal tell, and it is exactly
         // wrong in a dark room at 1am — which is when this board is read.
         //
@@ -249,6 +243,30 @@ struct SessionCardView: View {
         // news from the agent, so it is drawn and never animated: whatever
         // animation the update arrived in is dropped.
         .transaction(value: stale) { $0.animation = nil }
+    }
+
+    /// The kanban's surface and edge ease to the next state's colours. On any
+    /// other board they are drawn as they always were.
+    @ViewBuilder
+    private func surface(stale: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
+        let colour = Theme.cardSurface(for: display, stale: stale)
+        if lane == .none {
+            shape.fill(colour)
+        } else {
+            shape.eases(to: colour, isStale: stale)
+        }
+    }
+
+    @ViewBuilder
+    private func edge(stale: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
+        let colour = Theme.cardEdge(for: display, stale: stale)
+        if lane == .none {
+            shape.strokeBorder(colour)
+        } else {
+            shape.strokeBorder().eases(to: colour, isStale: stale)
+        }
     }
 
     private func isStale(at now: Date) -> Bool { Self.isStale(session, at: now) }

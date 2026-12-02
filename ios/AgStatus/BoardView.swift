@@ -660,6 +660,7 @@ struct BoardView: View {
         if isKanban {
             let gate = MoveGate(inFront: shownInFront, lists: store.listMoves, shape: plan.shape, still: reduceMotion)
             plan.gate = gate
+            plan.isLive = gate.isLive(since: drawnGate)
             plan.moves = gate.moves(since: drawnGate)
         }
         return plan
@@ -990,7 +991,10 @@ struct BoardView: View {
                     // subagent list changes no session, and keeps its motion.
                     .transaction(value: session) { $0.animation = nil }
                     .travels(to: slots[session.id] ?? CardSlot(),
+                             cue: plan.places.cues[session.id],
+                             moves: plan.moves,
                              lift: plan.places.lift(of: session.id),
+                             state: session.displayStatus,
                              lead: Self.cardLead,
                              id: .card(session.id))
             }
@@ -1000,7 +1004,8 @@ struct BoardView: View {
             // container of its own, and inside a scroll view the priorities
             // count for nothing without one.
             .accessibilityElement(children: .contain)
-            .movesCards(when: plan.places.generation, moves: plan.moves, flights: flights)
+            .movesCards(when: plan.places.generation, cues: plan.places.cues,
+                        isLive: plan.isLive, moves: plan.moves, flights: flights)
         let line = plan.laneCard.nameLine(CardLines(typeSize, pixel: displayScale))
         // The window ends above the bar while it shows.
         let band = plan.showsBar && plan.needsYou != nil ? 0 : NeedsYou.barHeight
@@ -2348,9 +2353,11 @@ private struct BoardPlan {
     let order: [Session]
     /// What the bar says and the card it brings; nil while nothing is blocked.
     let needsYou: NeedsYou?
-    /// How this pass stands, for the next to be weighed against, and whether
-    /// what it changes is drawn moving. Off the kanban, nothing and no.
+    /// How this pass stands, for the next to be weighed against; whether what
+    /// it changes is news; and whether that is drawn moving, as it is unless
+    /// the reader has Reduce Motion on. Off the kanban, nothing, no and no.
     var gate: MoveGate<Shape>?
+    var isLive = false
     var moves = false
 
     /// Whether the heads lead the scroll instead of being pinned. Never on an
