@@ -176,8 +176,9 @@ struct ColumnHeading: View, Equatable {
                         .foregroundStyle(lane == .needsYou ? Theme.textPrimary : Theme.textTertiary)
                         .contentTransition(.numericText(value: Double(count.counted)))
                         // The count's own, so it rolls and nothing beside it
-                        // moves.
-                        .animation(rolls ? Self.roll : nil, value: count.counted)
+                        // moves; and only for the board's news, never for a
+                        // card gone silent on the clock (`LaneCount.rollsOn`).
+                        .animation(rolls ? Self.roll : nil, value: count.rollsOn)
                 }
                 if let named {
                     Text(counts ? " · \(named)" : named)

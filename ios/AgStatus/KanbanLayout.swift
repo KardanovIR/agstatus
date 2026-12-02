@@ -404,6 +404,13 @@ struct LaneCount: Equatable {
     /// The cards the title is true of.
     var counted: Int { max(0, cards - idle - silent) }
 
+    /// What a heading's count rolls on: the cards less the idle ones, with
+    /// the silent ones left in, since going silent is the clock's doing.
+    /// Cards that come, go or go idle are the board's news, and roll it. A
+    /// card that goes silent, or speaks again, changes the count in place,
+    /// as the card itself goes stale with no animation.
+    var rollsOn: Int { cards - idle }
+
     /// The ones it is not: "1 no update", "1 idle".
     var named: String? {
         if silent > 0 { return "\(silent) no update" }
@@ -1035,6 +1042,14 @@ extension Lane {
         assert(after[0] == quiet[0] && after[1] != quiet[1] && after[2] != quiet[2], "a finish")
         let heard = counts(board)
         assert(heard[0] == quiet[0] && heard[1] != quiet[1] && heard[2] == quiet[2], "a silent card speaks")
+        // A count rolls for the board's news alone: a move, or a card gone
+        // idle. Silence, the clock's, comes and goes in place.
+        var rested = board
+        rested[4].status = .idle
+        assert(after[1].rollsOn != quiet[1].rollsOn && after[2].rollsOn != quiet[2].rollsOn
+               && counts(rested, silent: ["a2"])[2].rollsOn != quiet[2].rollsOn, "a move or a rest rolls")
+        assert(quiet[1].with(silent: 0).rollsOn == quiet[1].rollsOn && heard[1].rollsOn == quiet[1].rollsOn,
+               "silence does not")
     }
 
     /// Which cards cannot be read, and that the bar cannot change whether it
