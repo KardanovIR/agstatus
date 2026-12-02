@@ -93,6 +93,25 @@ enum LaneCard: Equatable, Sendable {
         column >= minColumn ? .wide : .narrow
     }
 
+    /// The most lines a kanban card's name takes: three beside a wide
+    /// card's rail, two across a narrow card.
+    ///
+    /// Beside the rail a name has about two thirds of the width a narrow
+    /// card gives it. With two lines in each form, a name that a wide card
+    /// cut was whole one text size up, where the card is narrow: on an
+    /// 11-inch iPad on its side, "Investigate why the SSE stream drops
+    /// after the i…" at the default size and every word of it at xL. A
+    /// reader who raised their text saw more of the name. Three lines
+    /// beside the rail hold more than two across at the next size up, on
+    /// each iPad where a card is wide (`verifyNames`), and only a name
+    /// that two lines would cut takes the third, so no other card grows.
+    /// Where a window's columns are only a little wider than `minColumn`,
+    /// three lines lose more at their breaks than two, and a name of fifty
+    /// characters or more can show a few fewer than a narrow card would.
+    ///
+    /// Not today's card, whose name `SessionCardView` lays out on its own.
+    var nameLines: Int { self == .wide ? 3 : 2 }
+
     /// The first line of the card's name, down from the card's top edge:
     /// what has to be in view for the card to be read (`HiddenCards`). A
     /// wide card opens with it, under its 8pt of padding; a narrow one has
@@ -490,6 +509,7 @@ extension Lane {
     /// point of scrolling does to the cards that stay.
     static func verify() {
         verifyColumns()
+        verifyNames()
         verifyStates()
         verifyPlaces()
         verifyLists()
@@ -555,6 +575,54 @@ extension Lane {
         let standard = CardLines(.large, pixel: 2), largest = CardLines(.xxxLarge, pixel: 2)
         assert(largest.name > standard.name, "and it grows with the text")
         assert(largest.state / standard.state > largest.name / standard.name, "the state line faster than the name")
+    }
+
+    /// How much of a name each form has room for: the lines it may take
+    /// (`LaneCard.nameLines`) times their width, over title3's size, so
+    /// that two text sizes compare. On the boards the design was drawn on,
+    /// and the newer 11-inch on its side, a larger text size never has
+    /// room for more of a name, and a wider board never for less.
+    private static func verifyNames() {
+        typealias Size = (name: String, title3: CGFloat, rail: CGFloat?)
+        // title3's size, and the width of a wide card's rail, which is
+        // Focus's: measured on the cards in the simulator. No iPad has a
+        // column wide enough for a wide card at xxxL.
+        let sizes: [Size] = [
+            ("xS", 17, 81.5), ("S", 18, 85.5), ("M", 19, 89), ("L", 20, 94), ("xL", 22, 101.5), ("xxL", 24, 110.5),
+            ("xxxL", 26, nil),
+        ]
+        func room(on width: CGFloat, at size: Size, besideRail lines: Int = LaneCard.wide.nameLines) -> CGFloat {
+            let minColumn = BoardArrangement.minColumn * size.title3 / 20
+            let form = LaneCard.resolve(column: column(in: width), minColumn: minColumn)
+            // Inside the card's sides, and on a wide card beside the rail
+            // and the gap before it.
+            var line = column(in: width) - 2 * Theme.Space.sm
+            guard form == .wide else { return CGFloat(form.nameLines) * line / size.title3 }
+            guard let rail = size.rail else {
+                assertionFailure("a wide card at \(size.name) on a board \(width) wide")
+                return 0
+            }
+            line -= Theme.Space.sm + rail
+            return CGFloat(lines) * line / size.title3
+        }
+        func isKanban(_ width: CGFloat, at size: Size) -> Bool {
+            BoardArrangement.resolve(width: width, minColumn: BoardArrangement.minColumn * size.title3 / 20) == .kanban
+        }
+        let boards: [CGFloat] = [802, 1000, 1162, 1178, 1344]
+        for width in boards {
+            let rooms = sizes.filter { isKanban(width, at: $0) }.map { room(on: width, at: $0) }
+            assert(zip(rooms, rooms.dropFirst()).allSatisfy { $0 > $1 }, "less room at each larger size, \(width) wide")
+        }
+        for size in sizes {
+            let rooms = boards.filter { isKanban($0, at: size) }.map { room(on: $0, at: size) }
+            assert(zip(rooms, rooms.dropFirst()).allSatisfy { $0 < $1 }, "more room on each wider board at \(size.name)")
+        }
+        // The board that showed it, an 11-inch on its side: wide up to the
+        // default size and narrow from xL, where two lines across had more
+        // room than two beside the rail one size down.
+        let large = sizes[3], extraLarge = sizes[4]
+        assert(room(on: 1162, at: large, besideRail: 2) < room(on: 1162, at: extraLarge), "two lines beside the rail")
+        assert(room(on: 1162, at: large) > room(on: 1162, at: extraLarge), "and three")
     }
 
     /// Which column a card is in: by what it wears, every reading once.

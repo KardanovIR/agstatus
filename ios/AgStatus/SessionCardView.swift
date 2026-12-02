@@ -414,11 +414,16 @@ struct SessionCardView: View {
     /// and the rail. Beside the rail, a line that now opens with the project
     /// had no room left for the machine. With subagents the facts follow
     /// their rows, as in every form (`card`).
+    ///
+    /// A name that two lines beside the rail would cut takes a third. It
+    /// has about two thirds of a narrow card's width here, and with two
+    /// lines it showed less than a narrow card at the next text size up
+    /// (`LaneCard.nameLines`).
     private func wideFace(now: Date, stale: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: Theme.Space.sm) {
                 VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                    name(lines: 2)
+                    name(lines: lane.nameLines)
                     if !session.message.isEmpty { message(lines: laneMessageLines) }
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -457,7 +462,7 @@ struct SessionCardView: View {
     private func narrowFace(now: Date, stale: Bool) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.xxs) {
             stateLine(now: now, stale: stale)
-            name(lines: 2)
+            name(lines: lane.nameLines)
             HStack(alignment: .bottom, spacing: Theme.Space.xs) {
                 VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                     if !session.message.isEmpty { message(lines: laneMessageLines) }
