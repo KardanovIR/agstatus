@@ -1153,6 +1153,21 @@ final class SessionStore {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(4))
                 guard let self, !Task.isCancelled, self.connection == .demo else { return }
+                if self.flights != nil {
+                    #if DEBUG
+                    // Frozen, the kanban does not tick at all. A tick that
+                    // changed nothing still drew the board again, and applied
+                    // what waited for cards in flight in the middle of their
+                    // flight: a scripted capture caught its hitch every 4 s.
+                    if DemoData.isFrozen { continue }
+                    #endif
+                    // A tick moves cards as the stream does, and waits as the
+                    // stream's frames do: for the cards in flight to land, a
+                    // dismissed card's gap among them, and for what waited
+                    // for them to be applied first.
+                    await self.untilSettled()
+                    guard !Task.isCancelled, self.connection == .demo else { return }
+                }
                 self.applyHeld()
                 let ticked = DemoData.tick(self.sessions)
                 // An emptied board's tick seeds it again, which is a list.
@@ -1195,6 +1210,15 @@ final class SessionStore {
                 self.sessions = incoming
                 self.lastActivityAt = Date()
             }
+        }
+    }
+
+    /// Until the kanban's cards in flight have landed and nothing waits for
+    /// them (`HeldFrames`), or the kanban has gone.
+    private func untilSettled() async {
+        while let flights, flights.inFlight || !held.isEmpty, !Task.isCancelled {
+            let wait = max(flights.landing - CardFlights.now, 0.01)
+            try? await Task.sleep(for: .seconds(wait), tolerance: .milliseconds(4))
         }
     }
 
