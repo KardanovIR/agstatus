@@ -1364,6 +1364,10 @@ private struct FocusControl: View {
     }
 
     @Environment(SessionStore.self) private var store
+    /// The kanban's cards in flight, which a tap asks about as it lands; nil
+    /// off the kanban (`CardFlights`). The same object for as long as the
+    /// kanban shows, so holding it never runs this again.
+    @Environment(\.cardFlights) private var flights
     let session: Session
     var part = Part.rail
 
@@ -1451,7 +1455,12 @@ private struct FocusControl: View {
         }
     }
 
+    /// Where both buttons go. While the kanban's cards are moving a tap does
+    /// nothing: the card under the finger may be on its way somewhere else,
+    /// and the window it would bring forward another card's. Asked at the
+    /// moment of the tap and never drawn, so a flight redraws no button.
     private func send(_ type: CommandType) {
+        if flights?.inFlight == true { return }
         Task { await store.sendCommand(type, for: session) }
     }
 }
