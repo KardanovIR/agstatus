@@ -1559,8 +1559,11 @@ private struct FocusStatusLine: View {
         return "\(name) is offline (\(SessionCardView.relativeTime(from: lastSeen, to: now)))"
     }
 
-    /// How long this session waited, once it has stopped waiting.
-    private var beat: SessionStore.WaitBeat? { store.beats[session.id] }
+    /// How long this session waited, once it has stopped waiting. Never on
+    /// the kanban. The note arrives with the change that moves the card to
+    /// another column and goes with the next, so the card would land a line
+    /// too tall and then shrink, moving every card below it for no news.
+    private var beat: SessionStore.WaitBeat? { lane == .none ? store.beats[session.id] : nil }
 
     var body: some View {
         Group {
