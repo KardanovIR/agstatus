@@ -206,7 +206,7 @@ struct MoveGate<Shape: Equatable>: Equatable {
 /// whether any are still flying, each at the moment it matters: a tap on
 /// Focus or Resume, which would bring the wrong window forward if the card
 /// under the finger is on its way somewhere else, and the store, which holds
-/// back quiet frames until the cards have landed (`HeldFrames`).
+/// back what the stream says until the cards have landed (`HeldFrames`).
 ///
 /// A time and not a flag, so nothing has to run when a flight ends, and not
 /// observed, so a flight redraws nothing.

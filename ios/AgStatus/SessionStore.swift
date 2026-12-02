@@ -414,20 +414,17 @@ final class SessionStore {
 
     /// A `session` frame of the stream: the card it is about, as it is now.
     ///
-    /// Applied at once, unless the kanban has cards in flight and the frame
-    /// moves none and changes no state. Any update costs the main thread more
-    /// than a frame at 120 Hz, and drawn mid-flight it would be seen as a
-    /// stutter, so a quiet one waits for the cards to land (`HeldFrames`).
+    /// Applied at once, unless the kanban has cards in flight: then it waits
+    /// for them to land (`HeldFrames`).
     private func receive(_ session: Session) {
-        let card = sessions.first { $0.id == session.id }
         let now = CardFlights.now
-        if held.holds(session, over: card, landing: flights?.landing ?? 0, at: now) {
+        if held.holds(.frame(session), landing: flights?.landing ?? 0, at: now) {
             traceHeld("\(session.id) waits")
             waitForLanding()
             return
         }
-        // This card's frames are applied in the order they came.
-        if let waiting = held.release(session.id), card != nil { apply(waiting) }
+        // What waited came first.
+        applyHeld()
         apply(session)
     }
 
@@ -447,10 +444,19 @@ final class SessionStore {
         lastActivityAt = Date()
     }
 
-    /// A `remove` frame of the stream. A frame still waiting for the card
-    /// goes with it.
+    /// A `remove` frame of the stream. While the kanban has cards in flight
+    /// it waits for them to land, as a frame does (`receive`).
     private func remove(_ id: String) {
-        _ = held.release(id)
+        if held.holds(.removal(id), landing: flights?.landing ?? 0, at: CardFlights.now) {
+            traceHeld("\(id) leaves when they land")
+            waitForLanding()
+            return
+        }
+        applyHeld()
+        removeNow(id)
+    }
+
+    private func removeNow(_ id: String) {
         standingBlocks.noteFrame(id, was: nil, is: nil)
         sessions.removeAll { $0.id == id }
         setFocus(id, nil)
@@ -477,16 +483,21 @@ final class SessionStore {
         statusSince = statusSince.filter { present.contains($0.key) }
     }
 
-    /// Applies every frame still waiting, when the cards have landed or
-    /// something is about to change the board from a list: a list is newer
-    /// than what waits, and is laid over a board that has taken every frame
-    /// before it, as it would have been had none waited.
+    /// Applies everything still waiting, in the order it came: when the
+    /// cards have landed, when something comes that cannot wait, or when
+    /// something is about to change the board from a list. A list is newer
+    /// than what waits, and is laid over a board that has taken everything
+    /// before it, as it would have been had nothing waited.
     private func applyHeld() {
-        let frames = held.releaseAll()
-        guard !frames.isEmpty else { return }
-        traceHeld("applied \(frames.map(\.id).sorted())")
-        // A card that has been dismissed since is not brought back.
-        for frame in frames where sessions.contains(where: { $0.id == frame.id }) { apply(frame) }
+        let waiting = held.releaseAll()
+        guard !waiting.isEmpty else { return }
+        traceHeld("applied \(waiting.map(\.id))")
+        for change in waiting {
+            switch change {
+            case .frame(let session): apply(session)
+            case .removal(let id): removeNow(id)
+            }
+        }
     }
 
     /// Waits out the flight that `held` is waiting for, which another card
@@ -590,9 +601,10 @@ final class SessionStore {
     /// blocked all along on the server, and is not said aloud again
     /// (`StandingBlocks`).
     func dismiss(_ session: Session) async {
-        // The card as it last was, if its last frame is waiting for cards in
-        // flight: what comes back if the server refuses.
-        let session = held.release(session.id) ?? session
+        // What waits for cards in flight came before this, and is applied
+        // first: the card as it then is comes back if the server refuses.
+        applyHeld()
+        let session = sessions.first { $0.id == session.id } ?? session
         if isDemo {
             sessions.removeAll { $0.id == session.id }
             return
@@ -612,6 +624,8 @@ final class SessionStore {
             cancelStream()
             markBoardGone()
         } catch {
+            // A frame for the card may have come meanwhile, and be waiting.
+            applyHeld()
             if !sessions.contains(where: { $0.id == session.id }) {
                 let at: Int
                 if let successorID,
@@ -1249,72 +1263,82 @@ final class SessionStore {
 
 // MARK: - Held frames
 
-/// The frames of the stream that wait for the kanban's cards in flight to
-/// land (`SessionStore.receive`).
+/// What the stream says while the kanban's cards are in flight, which waits
+/// for them to land (`SessionStore.receive`, `SessionStore.remove`).
 ///
-/// Only a quiet frame waits: one for a card on the board that leaves it in
-/// its column and in its state, so a message, a time, a token figure or a
-/// subagent. It waits while cards are in flight, the latest for each card,
-/// and is applied when they land, at most `longest` after the first of them
-/// began to wait. Anything else is applied as it comes: a change of state,
-/// which is the only thing that changes a card's column, a new card, a
-/// removal, a list.
+/// All of it waits: a message, a change of state, a new card, a removal. Any
+/// update costs the main thread more than a frame at 120 Hz, 30 to 48 ms in
+/// the simulator. Drawn while cards flew, it held the screen for two or
+/// three frames, and the cards in the air stood still and then jumped. One
+/// that moved cards also sent them off while others were in the air, or
+/// turned one round in mid-air. Waiting, a card lands, and then sets off
+/// again.
 ///
-/// Nothing is lost and nothing newer is overwritten, because what waits never
-/// outlives anything newer about its card. A later frame that also waits
-/// takes its place, and one that does not is applied straight after it. A
-/// removal drops it. A list is laid over a board that has taken it first. So
+/// It waits while cards are in flight, and is applied in the order it came
+/// when they land, at most `longest` after the first of it began to wait.
+/// Anything that cannot wait has it applied first: a frame past that second,
+/// a list, a fetch, a dismissal. So nothing is lost or put out of order, and
 /// once nothing waits, the board is what it would have been had nothing ever
-/// waited, and `SessionStore.verifyHeldFrames` holds it to that.
+/// waited: `SessionStore.verifyHeldFrames` holds it to that.
 ///
 /// Times are `CardFlights.now`'s. With no flights, which is everywhere but on
 /// the kanban, the landing is 0 and nothing ever waits.
 struct HeldFrames {
-    /// The longest a frame waits, however many cards set off meanwhile.
+    /// One thing the stream says.
+    enum Change {
+        case frame(Session)
+        case removal(String)
+
+        /// The card it is about.
+        var id: String {
+            switch self {
+            case .frame(let session): session.id
+            case .removal(let id): id
+            }
+        }
+    }
+
+    /// The longest anything waits, however many cards set off meanwhile.
     static let longest: TimeInterval = 1
 
-    private var frames: [String: Session] = [:]
+    private var waiting: [Change] = []
     /// When everything here is applied, whatever is still in flight.
     private var due: TimeInterval = 0
 
-    var isEmpty: Bool { frames.isEmpty }
+    var isEmpty: Bool { waiting.isEmpty }
 
-    /// Whether `frame`, about the board's `card`, waits; nil is a card it
-    /// brings. `landing` is when the last card in flight lands.
-    mutating func holds(_ frame: Session, over card: Session?, landing: TimeInterval, at now: TimeInterval) -> Bool {
-        guard now < landing, let card, frame.displayStatus == card.displayStatus else { return false }
-        if frames.isEmpty { due = now + Self.longest }
+    /// Whether `change` waits. `landing` is when the last card in flight
+    /// lands.
+    mutating func holds(_ change: Change, landing: TimeInterval, at now: TimeInterval) -> Bool {
+        guard now < landing else { return false }
+        if waiting.isEmpty { due = now + Self.longest }
         // Past due, and only moments from being applied: whoever is waiting
         // them out has not woken yet.
         guard now < due else { return false }
-        frames[frame.id] = frame
+        waiting.append(change)
         return true
     }
 
-    /// The frame that waits for a card, which then waits no more: something
-    /// newer about the card has come.
-    mutating func release(_ id: String) -> Session? {
-        frames.removeValue(forKey: id)
-    }
-
     #if DEBUG
-    /// The board's `card`, or the frame that waits to take its place: what a
-    /// script's next change is made to.
+    /// The board's `card`, or the latest frame that waits to take its place:
+    /// what a script's next change is made to.
     func latest(_ card: Session) -> Session {
-        frames[card.id] ?? card
+        for case .frame(let session) in waiting.reversed() where session.id == card.id { return session }
+        return card
     }
     #endif
 
-    /// Every frame that waits, and none does from here on.
-    mutating func releaseAll() -> [Session] {
-        defer { frames = [:] }
-        return Array(frames.values)
+    /// Everything that waits, in the order it came, and nothing waits from
+    /// here on.
+    mutating func releaseAll() -> [Change] {
+        defer { waiting = [] }
+        return waiting
     }
 
     /// How long until what waits is applied, when the cards land or when it
     /// is due; nil when that is now, or nothing waits.
     func remaining(landing: TimeInterval, at now: TimeInterval) -> TimeInterval? {
-        guard !frames.isEmpty else { return nil }
+        guard !waiting.isEmpty else { return nil }
         let remaining = min(landing, due) - now
         return remaining > 0 ? remaining : nil
     }
@@ -1449,21 +1473,26 @@ extension SessionStore {
             }
         }
 
-        private mutating func applyHeld() {
-            for frame in held.releaseAll() where card(frame.id) != nil { apply(frame) }
+        mutating func applyHeld() {
+            for change in held.releaseAll() {
+                switch change {
+                case .frame(let frame): apply(frame)
+                case .removal(let id): cards.removeAll { $0.id == id }
+                }
+            }
         }
 
         /// `receive`.
         mutating func frame(_ frame: Session) {
-            let card = card(frame.id)
-            if held.holds(frame, over: card, landing: landing, at: now) { return }
-            if let waiting = held.release(frame.id), card != nil { apply(waiting) }
+            if held.holds(.frame(frame), landing: landing, at: now) { return }
+            applyHeld()
             apply(frame)
         }
 
         /// `remove`.
         mutating func remove(_ id: String) {
-            _ = held.release(id)
+            if held.holds(.removal(id), landing: landing, at: now) { return }
+            applyHeld()
             cards.removeAll { $0.id == id }
         }
 
@@ -1484,16 +1513,17 @@ extension SessionStore {
 
         /// `dismiss`, until the server answers: yes, or no and it is put back.
         mutating func dismiss(_ id: String) {
+            applyHeld()
             guard dismissed == nil, let index = cards.firstIndex(where: { $0.id == id }) else { return }
-            dismissed = (held.release(id) ?? cards[index], index)
+            dismissed = (cards[index], index)
             cards.remove(at: index)
         }
 
         mutating func answerDismissal(refused: Bool) {
             guard let (session, index) = dismissed else { return }
             dismissed = nil
-            guard refused, card(session.id) == nil else { return }
             applyHeld()
+            guard refused, card(session.id) == nil else { return }
             cards.insert(session, at: min(index, cards.count))
         }
 
@@ -1509,8 +1539,8 @@ extension SessionStore {
         }
     }
 
-    /// The frames that wait for cards in flight (`HeldFrames`): which do, for
-    /// how long, and that nothing is lost and nothing newer undone.
+    /// What waits for cards in flight (`HeldFrames`): all of it, for how long,
+    /// and that nothing is lost or put out of order.
     static func verifyHeldFrames() {
         var clock: Int64 = 0
         func card(_ id: String, _ status: AgentStatus = .coding, _ message: String = "") -> Session {
@@ -1527,8 +1557,8 @@ extension SessionStore {
             return board
         }
 
-        // A message waits until they land, and the latest for each card is
-        // the one applied.
+        // A message waits until they land, and then each card is as its latest
+        // frame left it.
         var board = inFlight()
         board.frame(card("a", .coding, "1"))
         board.pass(0.3)
@@ -1541,36 +1571,27 @@ extension SessionStore {
         board.frame(card("a", .coding, "3"))
         assert(said(board) == "3", "at rest nothing waits")
 
-        // What does not wait: a block, an answer, a finish, and a new phase.
-        // The card's last quiet frame is not applied after it.
+        // A change of state waits too, a block, an answer, a finish and a new
+        // phase alike, and comes after what came before it.
         for status in [AgentStatus.blocked, .done, .idle, .testing, .planning] {
             board = inFlight()
             board.frame(card("a", .coding, "1"))
             board.frame(card("b", .blocked, "1"))
             board.frame(card("a", status, "2"))
-            assert(board.card("a")?.status == status && said(board) == "2", "\(status) is applied at once")
-            assert(said(board, "b") == "0", "and the other card's message still waits")
-            // Quiet again in its new state, the card's next frame waits.
-            board.frame(card("a", status, "3"))
-            assert(said(board) == "2", "quiet again")
+            assert(board.card("a")?.status == .coding && said(board) == "0", "\(status) waits")
             board.pass(1)
-            assert(said(board) == "3" && said(board, "b") == "1", "and landed")
+            assert(board.card("a")?.status == status && said(board) == "2" && said(board, "b") == "1",
+                   "and is applied as they land, after what came before it")
         }
-        // WORKING goes by what the card wears: the state its subagents lend
-        // it on the wire changes with no change of its own.
+        // So does a new card, and a card that leaves.
         board = inFlight()
-        func working(_ status: AgentStatus, _ message: String) -> Session {
-            var session = card("a", status, message)
-            session.subtasks = Subtasks(items: [Subtask(id: "s", n: 1, label: "s", state: .coding, activity: "")],
-                                        done: 0, turnEnded: true)
-            return session
-        }
-        board.frame(working(.coding, "1"))
-        assert(said(board) == "1", "into WORKING, at once")
-        board.frame(working(.testing, "2"))
-        assert(said(board) == "1", "its subagents' state waits")
+        board.frame(card("n", .blocked, "new"))
+        board.remove("b")
+        assert(board.card("n") == nil && board.card("b") != nil, "both wait")
+        board.pass(1)
+        assert(said(board, "n") == "new" && board.card("b") == nil && board.held.isEmpty, "and come as they land")
 
-        // A card that goes, for good or for now, takes its frame with it.
+        // A card that goes, for good or for now, takes its frames with it.
         board = inFlight()
         board.frame(card("a", .coding, "1"))
         board.remove("a")
@@ -1580,9 +1601,9 @@ extension SessionStore {
         board.frame(card("a", .coding, "1"))
         board.remove("a")
         board.frame(card("a", .coding, "new"))
-        assert(said(board) == "new", "a new card is applied at once")
+        assert(said(board) == "0", "all of it waits")
         board.pass(1)
-        assert(said(board) == "new", "and nothing older follows it")
+        assert(said(board) == "new" && board.cards.first?.id == "a", "and it comes back new, with nothing older after it")
         board = inFlight()
         board.frame(card("a", .coding, "1"))
         board.dismiss("a")
@@ -1641,8 +1662,7 @@ extension SessionStore {
 
         // And any run of frames, removals, lists, dismissals and flights, in
         // any order, leaves the board as it would have been had nothing ever
-        // waited. Until it has landed, only quiet things are behind: every
-        // card is there or not, in its place and its state, as it should be.
+        // waited. Until it has landed, what waits is all it is behind by.
         var seed: UInt64 = 0x9E37_79B9
         func roll(_ count: Int) -> Int {
             seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
@@ -1689,9 +1709,9 @@ extension SessionStore {
                     let seconds = Double(roll(8)) / 10
                     both { $0.pass(seconds) }
                 }
-                assert(kanban.cards.map(\.id) == plain.cards.map(\.id)
-                       && kanban.cards.map(\.displayStatus) == plain.cards.map(\.displayStatus),
-                       "run \(run), step \(step): only quiet things wait")
+                var caughtUp = kanban
+                caughtUp.applyHeld()
+                assert(caughtUp.cards == plain.cards, "run \(run), step \(step): only what waits is behind")
                 if kanban.held.isEmpty {
                     assert(kanban.cards == plain.cards, "run \(run), step \(step): nothing waits, nothing is behind")
                 }

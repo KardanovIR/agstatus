@@ -415,8 +415,8 @@ struct BoardView: View {
         .onChange(of: plan.gate, initial: true) { _, gate in
             drawnGate = gate
         }
-        // The store holds quiet frames back for the kanban's flights, and
-        // slows the demo to the kanban's pace, only while there is one.
+        // The store holds the stream's frames back for the kanban's flights,
+        // and slows the demo to the kanban's pace, only while there is one.
         .onChange(of: plan.arrangement == .kanban, initial: true) { _, isKanban in
             store.kanbanShows(isKanban ? flights : nil)
         }
