@@ -12,6 +12,10 @@ struct SessionCardView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// Whether the board gives this card a whole column at that text size.
     @Environment(\.cardIsColumnWide) private var columnWide
+    /// The form the iPad's kanban gives its cards, `wideFace` or
+    /// `narrowFace`. Everywhere else it is `.none`, and the card is the one
+    /// the rest of this file describes.
+    @Environment(\.laneCard) private var lane
     let session: Session
     /// Whose session this is, spelled as the agent's head spells it, and
     /// taken from the session itself: a project's section holds every agent's
@@ -110,7 +114,20 @@ struct SessionCardView: View {
     private func card(now: Date) -> some View {
         let stale = isStale(at: now)
         return VStack(alignment: .leading, spacing: 0) {
-            if stacked {
+            if lane != .none {
+                // Focus lies over the room the content leaves for it
+                // (`focusRoom`), so like the rail's it is outside the
+                // content's element and outside its tap. The card is read
+                // first, then its controls: left to itself VoiceOver met a
+                // wide card's Focus first, inside the card's own frame.
+                content(now: now, stale: stale)
+                    .accessibilitySortPriority(1)
+                    .overlay(alignment: .focusCorner) {
+                        if session.host != nil {
+                            FocusControl(session: session, part: .focus(focusForm))
+                        }
+                    }
+            } else if stacked {
                 // One thing to a line: the status, the text, the control
                 // (`stacked`). The status is the first line of the content
                 // column here (`content`), inside the card's element, so a
@@ -160,9 +177,23 @@ struct SessionCardView: View {
             if let subtasks = session.subtasks {
                 SubtaskBlock(session: session, subtasks: subtasks, rule: Theme.cardEdge(for: display, stale: stale),
                              stacked: stacked)
-                metaLine(now: now, stale: stale)
-                    .padding(.top, Theme.Space.xxs)
-                    .accessibilityHidden(true)
+                // A narrow kanban card's facts stand beside its Focus, above
+                // the rows, which close the card (`narrowFace`).
+                if lane != .narrow {
+                    metaLine(now: now, stale: stale)
+                        .padding(.top, Theme.Space.xxs)
+                        .accessibilityHidden(true)
+                }
+            }
+
+            // Resume, where one is offered, has a line of its own on a kanban
+            // card, over the outcome it answers. Focus's touch area ends
+            // above this line and Resume's starts on it: under a narrow
+            // card's Focus, which hangs below the text, the line starts
+            // where Focus ends.
+            if lane != .none {
+                FocusControl(session: session, part: .resume)
+                    .padding(.top, lane == .narrow ? Self.keyInset : 0)
             }
 
             // The outcome line: "Brought to front", or why the control is
@@ -173,8 +204,15 @@ struct SessionCardView: View {
             FocusStatusLine(session: session, host: session.host, now: now)
         }
         .padding(.horizontal, Theme.Space.sm)
-        .padding(.vertical, Theme.Space.xs)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // A narrow kanban card opens with a line of small capitals, which
+        // have more air of their own above them than a name has.
+        .padding(.top, lane == .narrow ? 7 : Theme.Space.xs)
+        .padding(.bottom, Theme.Space.xs)
+        // Exactly its column's width on the kanban, where that is a third of
+        // the board and seldom a whole number of pixels. A line of text that
+        // fills it is rounded up to the next pixel, and without a least width
+        // of 0 the card came out that much wider than its neighbours.
+        .frame(minWidth: lane == .none ? nil : 0, maxWidth: .infinity, alignment: .leading)
         // The whole surface carries the state, so the board can be sorted by
         // colour before a word is read. This replaces a 4pt coloured stripe
         // down the leading edge: that pattern is the most overused device in
@@ -237,34 +275,8 @@ struct SessionCardView: View {
     /// order, so the view is the one the chain built. Add a modifier to one of
     /// the four: joined back into one chain, they fail CI's build.
     private func content(now: Date, stale: Bool) -> some View {
-        let column = VStack(alignment: .leading, spacing: Theme.Space.xs) {
-            if stacked {
-                statusBadge(stale: stale)
-            }
-            nameAndMessage
-                // The height its width needs, whatever height it is offered.
-                // A card with a status line under it ("MacBook is offline")
-                // stacks two children that can each give up a line, and the
-                // card's stack shared its height out between them: in a
-                // column the name came out as one cut line in a card sized
-                // for two. Fixed vertically, the lines are kept and the card
-                // grows around them.
-                .fixedSize(horizontal: false, vertical: true)
-
-            // Machine, when, how much — see `metaLine`. Under the subagents
-            // instead, while the card has any — see `card`.
-            if session.subtasks == nil {
-                metaLine(now: now, stale: stale)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        // The tap covers this column and nothing else. It used to sit on a
-        // subtree that spanned the full card, which is how it ended up
-        // swallowing taps meant for the control. Opening history is the
-        // harmless thing to do with a card; raising a window on another
-        // machine is not, so only the harmless one is a whole-column gesture.
-        .contentShape(Rectangle())
-        .onTapGesture { openSession(SessionRoute(sessionId: session.id)) }
+        let column = face(now: now, stale: stale)
+            .onTapGesture { openSession(SessionRoute(sessionId: session.id)) }
 
         // One element, built rather than combined, and read in the order the
         // card is read by eye: whose session and which (the label), then its
@@ -327,6 +339,359 @@ struct SessionCardView: View {
             }
     }
 
+    /// What the content column draws, and where a tap on it opens history.
+    @ViewBuilder
+    private func face(now: Date, stale: Bool) -> some View {
+        if lane == .none {
+            columnFace(now: now, stale: stale)
+        } else {
+            Group {
+                if lane == .wide {
+                    wideFace(now: now, stale: stale)
+                } else {
+                    narrowFace(now: now, stale: stale)
+                }
+            }
+            .allowsHitTesting(false)
+            .background(alignment: .top) { tapArea }
+        }
+    }
+
+    /// The column off the kanban, beside the rail or, stacked, across the
+    /// card.
+    private func columnFace(now: Date, stale: Bool) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            if stacked {
+                statusBadge(stale: stale)
+            }
+            nameAndMessage
+                // The height its width needs, whatever height it is offered.
+                // A card with a status line under it ("MacBook is offline")
+                // stacks two children that can each give up a line, and the
+                // card's stack shared its height out between them: in a
+                // column the name came out as one cut line in a card sized
+                // for two. Fixed vertically, the lines are kept and the card
+                // grows around them.
+                .fixedSize(horizontal: false, vertical: true)
+
+            // Machine, when, how much — see `metaLine`. Under the subagents
+            // instead, while the card has any — see `card`.
+            if session.subtasks == nil {
+                metaLine(now: now, stale: stale)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // The tap covers this column and nothing else. It used to sit on a
+        // subtree that spanned the full card, which is how it ended up
+        // swallowing taps meant for the control. Opening history is the
+        // harmless thing to do with a card; raising a window on another
+        // machine is not, so only the harmless one is a whole-column gesture.
+        .contentShape(Rectangle())
+    }
+
+    // MARK: - Kanban forms
+
+    /// A card in a kanban column at least `minColumn` wide: the rail form's
+    /// own pieces, with the facts across the whole card under both the text
+    /// and the rail. Beside the rail, a line that now opens with the project
+    /// had no room left for the machine. With subagents the facts follow
+    /// their rows, as in every form (`card`).
+    private func wideFace(now: Date, stale: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: Theme.Space.sm) {
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    name(lines: 2)
+                    if !session.message.isEmpty { message(lines: laneMessageLines) }
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
+                VStack(alignment: .trailing, spacing: Self.railGap) {
+                    statusBadge(stale: stale)
+                    // A card with no machine keeps the room's height and none
+                    // of its width: it is as tall as the cards beside it, and
+                    // its name has the width.
+                    focusRoom.frame(width: session.host == nil ? 0 : nil)
+                }
+                .fixedSize()
+                .layoutPriority(1)
+            }
+
+            if session.subtasks == nil {
+                metaLine(now: now, stale: stale)
+                    .padding(.top, 6)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// A card in a narrower kanban column, where a rail would leave a name
+    /// ten characters a line. The state and the figures share the first
+    /// line, the name has the whole card, and Focus stands beside the last
+    /// two lines, a message that is cut to one and the facts, which can best
+    /// spare the width.
+    ///
+    /// Focus keeps its word, under its glyph: a bare glyph does not say what
+    /// it does, and this button reaches across to another machine. It is
+    /// taller than the two lines it stands beside. So it rises into the gap
+    /// above them, and hangs 4pt below them and 8pt past their edge, in the
+    /// card's own padding: 4pt from the card's edges, and from the default
+    /// text size up nothing added to its height.
+    private func narrowFace(now: Date, stale: Bool) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+            stateLine(now: now, stale: stale)
+            name(lines: 2)
+            HStack(alignment: .bottom, spacing: Theme.Space.xs) {
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    if !session.message.isEmpty { message(lines: laneMessageLines) }
+                    metaLine(now: now, stale: stale)
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
+                if session.host != nil {
+                    hangingRoom.padding(.top, -Theme.Space.xxs)
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Where a kanban card opens its history: wherever its content stands,
+    /// up to the edges of Focus's touch area. It lies under the content,
+    /// which takes no touches of its own.
+    ///
+    /// Cut round Focus rather than laid under it, so a tap is never the
+    /// other's to answer. And it leaves no blank card unanswered, because a
+    /// tap that lands on nothing goes to the nearest thing that answers.
+    /// Beside a long question, or under a name of two lines, that was Focus,
+    /// from as far as 14pt away, and Focus raises a window on another
+    /// machine.
+    @ViewBuilder
+    private var tapArea: some View {
+        let answers = Color.clear.contentShape(Rectangle())
+        if session.host == nil {
+            answers
+        } else if lane == .wide {
+            VStack(spacing: 0) {
+                // Level with the state, as far down as Focus reaches up.
+                Text(verbatim: " ")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.bottom, Self.railGap - focusForm.reach)
+                    .frame(maxWidth: .infinity)
+                    .hidden()
+                    .overlay { answers }
+                HStack(spacing: 0) {
+                    answers
+                    focusRoom.padding(.vertical, focusForm.reach)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                answers
+            }
+        } else {
+            VStack(spacing: 0) {
+                answers
+                HStack(spacing: 0) {
+                    answers
+                    hangingRoom
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// Between a wide card's state and its Focus.
+    private static let railGap: CGFloat = 5
+
+    /// How far a narrow card's Focus stands from the card's edges, which is
+    /// how far it hangs below the lines beside it.
+    private static let keyInset = Theme.Space.xxs
+
+    private var focusForm: FocusForm { lane == .narrow ? .key : .low }
+
+    /// The room Focus stands in: its own face, laid out and unseen, so that
+    /// it is Focus's size at every text size without a number to keep in
+    /// step. `card` lays the control itself over it, corner to corner.
+    ///
+    /// The control cannot be in here. The content is one element to
+    /// VoiceOver, its children ignored, and Focus would be ignored with them.
+    private var focusRoom: some View {
+        FocusControl.face(focusForm)
+            .focusFrame(focusForm)
+            .fixedSize()
+            .hidden()
+            .alignmentGuide(HorizontalAlignment.focusCorner) { $0[.trailing] }
+            .alignmentGuide(VerticalAlignment.focusCorner) { $0[.bottom] }
+    }
+
+    /// The room on a narrow card, as much of it as the content gives up: the
+    /// rest hangs in the card's padding (`narrowFace`).
+    private var hangingRoom: some View {
+        focusRoom
+            .padding(.trailing, Self.keyInset - Theme.Space.sm)
+            .padding(.bottom, -Self.keyInset)
+    }
+
+    /// One line, cut at its end: the message changes all day, and a card that
+    /// changed height with it would move every card below it for no news. A
+    /// blocked card's is the question it is waiting on you to answer, and
+    /// part of a question cannot be answered, so it takes the lines it needs.
+    private var laneMessageLines: Int? { display == .blocked ? nil : 1 }
+
+    /// A narrow card's first line: its state, then when it last reported and
+    /// what it has spent. The state word gets smaller where it must, and is
+    /// never cut. The figures do neither: a cut number reads as a different
+    /// number.
+    ///
+    /// A stale card tries its words with the figure, then its words alone,
+    /// and only then its plain time with the figure. Off the kanban the
+    /// figure is kept and the words go first. Here the line holds a state
+    /// word as well, and with a six-character figure that order lost "no
+    /// update for 14m" from every working state, in the column where it
+    /// tells a silent agent from a busy one. Each candidate is a whole line
+    /// and measures what it draws.
+    private func stateLine(now: Date, stale: Bool) -> some View {
+        Group {
+            if stale {
+                ViewThatFits(in: .horizontal) {
+                    stateRow(stale: true, whole: true) { withTokens(staleWords(now: now)) }
+                    stateRow(stale: true, whole: true) { staleWords(now: now) }
+                    stateRow(stale: true, whole: false) { withTokens(timeText(now: now, stale: true)) }
+                }
+            } else {
+                stateRow(stale: false, whole: false) { withTokens(timeText(now: now, stale: false)) }
+            }
+        }
+        .font(.caption)
+        .lineLimit(1)
+    }
+
+    private func stateRow<Figures: View>(stale: Bool, whole: Bool,
+                                         @ViewBuilder figures: () -> Figures) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
+            // All the width the figures leave, in its own frame. Beside a
+            // Spacer it was offered half of it, and "BLOCKED" was cut where
+            // it had room.
+            statusBadge(stale: stale)
+                .fixedSize(horizontal: whole, vertical: false)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            figures().layoutPriority(1)
+        }
+    }
+
+    /// A time, or a stale card's words, with the tokens figure after it where
+    /// the board has one: one piece, so that a tight line cannot squeeze the
+    /// dot between them to nothing.
+    private func withTokens<Time: View>(_ time: Time) -> some View {
+        HStack(spacing: 0) {
+            time
+            if let tokensLabel = session.tokensLabel {
+                metaSeparator
+                tokensFigure(tokensLabel)
+            }
+        }
+        .fixedSize()
+    }
+
+    /// The kanban's line of facts: the project, where the session has moved
+    /// to, its machine and, on a wide card, the time and the tokens figure,
+    /// which a narrow one has on its first line.
+    ///
+    /// The project is on every card, even one named after it, because the
+    /// columns mix projects and have no label over the cards to say one.
+    /// First after the mark, it starts at one place on every card, so an eye
+    /// run down a column reads a project a card. The brightest thing on the
+    /// line for the same reason, but for "No project", which is the board's
+    /// words and no folder to look for.
+    ///
+    /// The machine gives way first and then the place, each whole. With both
+    /// gone, what is left of the line is the project's, and only there is it
+    /// ever cut: in its middle, where a folder's two ends are what tell
+    /// siblings apart (`ProjectLabel`). The time and the figure never give.
+    /// On a wide card they always have room.
+    @ViewBuilder
+    private func laneFacts(now: Date, stale: Bool) -> some View {
+        let place = placeFact.map { "in \($0)" }
+        Group {
+            if let place, let machine = machineFact {
+                ViewThatFits(in: .horizontal) {
+                    laneFactsRow([place, machine], now: now, stale: stale)
+                    laneFactsRow([place], now: now, stale: stale)
+                    laneFactsRow([], now: now, stale: stale)
+                }
+            } else if let fact = place ?? machineFact {
+                ViewThatFits(in: .horizontal) {
+                    laneFactsRow([fact], now: now, stale: stale)
+                    laneFactsRow([], now: now, stale: stale)
+                }
+            } else {
+                laneFactsRow([], now: now, stale: stale)
+            }
+        }
+        .font(.caption)
+        .lineLimit(1)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The project, then everything else on the line as one piece that holds
+    /// its width, so the project is the only thing that can be cut.
+    private func laneFactsRow(_ facts: [String], now: Date, stale: Bool) -> some View {
+        let key = session.projectKey
+        return HStack(spacing: 0) {
+            Text(key.title)
+                .font(key == .noProject ? .caption : .caption.weight(.semibold))
+                .foregroundStyle(key == .noProject ? Theme.textTertiary : Theme.textPrimary)
+                .truncationMode(.middle)
+            HStack(spacing: 0) {
+                ForEach(Array(facts.enumerated()), id: \.offset) { _, fact in
+                    metaSeparator
+                    Text(fact).foregroundStyle(Theme.textTertiary)
+                }
+                if lane == .wide {
+                    metaSeparator
+                    if stale {
+                        withTokens(staleWords(now: now))
+                    } else {
+                        withTokens(timeText(now: now, stale: false))
+                    }
+                }
+            }
+            .fixedSize()
+            .layoutPriority(1)
+        }
+    }
+
+    /// What is drawn of a name or a message. On the kanban, whose lines are
+    /// short, a word that starts with a dash is never broken at its hyphens:
+    /// "git push --" on one line with "force-with-lease" on the next reads as
+    /// another command, on the card that asks you to approve it. A word
+    /// joiner (U+2060) after each of its hyphens keeps it whole. It draws
+    /// nothing, and changes neither a line's width nor its height.
+    ///
+    /// Only what is drawn: VoiceOver, Voice Control and the history are given
+    /// the session's own words.
+    private func drawn(_ text: String) -> String {
+        lane == .none ? text : Self.holdingFlags(text)
+    }
+
+    private static func holdingFlags(_ text: String) -> String {
+        guard text.contains("-") else { return text }
+        var held = ""
+        var startsWord = true, inFlag = false
+        for character in text {
+            if character.isWhitespace {
+                startsWord = true
+                inFlag = false
+            } else if startsWord {
+                startsWord = false
+                inFlag = character == "-"
+            }
+            held.append(character)
+            if inFlag && character == "-" { held.append("\u{2060}") }
+        }
+        return held
+    }
+
+    // MARK: - Meta line
+
     /// Whose, machine, when, how much — four different facts. The agent's
     /// mark leads, always (`agentMark`), outside everything that gives way.
     /// The machine is the one the card never showed until 1.6; it was buried
@@ -354,12 +719,25 @@ struct SessionCardView: View {
     /// sizes, where the line is a phone's width less the card's. The first
     /// candidate is the one line as it always was, chosen whenever it fits,
     /// and at the default size and below this is not a cascade at all.
+    ///
+    /// On the kanban the line starts with the project (`laneFacts`) and is
+    /// exactly one line of caption text tall. The widest mark is 2pt taller
+    /// than one, so there the mark takes no height of its own and stands on
+    /// the facts' baseline.
+    @ViewBuilder
     private func metaLine(now: Date, stale: Bool) -> some View {
-        // Top-aligned: the mark is a line of the same caption text, so its
-        // baseline is the first line's whichever candidate is drawn.
-        HStack(alignment: .top, spacing: 0) {
-            agentMark
-            factsLine(now: now, stale: stale)
+        if lane == .none {
+            // Top-aligned: the mark is a line of the same caption text, so its
+            // baseline is the first line's whichever candidate is drawn.
+            HStack(alignment: .top, spacing: 0) {
+                agentMark
+                factsLine(now: now, stale: stale)
+            }
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                agentMark.frame(height: 0)
+                laneFacts(now: now, stale: stale)
+            }
         }
     }
 
@@ -622,14 +1000,14 @@ struct SessionCardView: View {
     }
 
     private func name(lines: Int?) -> some View {
-        Text(session.name)
+        Text(drawn(session.name))
             .font(.title3.weight(.semibold))
             .foregroundStyle(Theme.textPrimary)
             .lineLimit(lines)
     }
 
     private func message(lines: Int?) -> some View {
-        Text(session.message)
+        Text(drawn(session.message))
             .font(.subheadline)
             .foregroundStyle(Theme.textSecondary)
             .lineLimit(lines)
@@ -758,22 +1136,25 @@ struct SessionCardView: View {
     /// which it can no longer vouch for. In the rail the "?" is drawn in the
     /// state glyph's own space, with the glyph kept but unseen, so the rail is
     /// exactly as wide as it was and nothing on the card re-wraps when the
-    /// clock crosses the line. On a stacked card it simply replaces the
-    /// glyph. Not a clock, which is idle's glyph, nor an exclamation mark,
-    /// which is blocked's.
+    /// clock crosses the line. On a stacked card, and on a narrow kanban
+    /// card, where it leads a line as well, it simply replaces the glyph. Not
+    /// a clock, which is idle's glyph, nor an exclamation mark, which is
+    /// blocked's.
     ///
     /// Hidden from VoiceOver, which hears the state as the value of the card's
-    /// own element, straight after its name (`content`). On a stacked card the
-    /// badge sits inside that element, so touching it reads the card. In the
-    /// rail it sits outside it, beside the Focus control, and a finger set on
-    /// the word itself hears nothing: SwiftUI has no element that answers to
-    /// touch but stays out of the swipe order, and a second stop that says the
-    /// state again on every card would cost more than the gap.
+    /// own element, straight after its name (`content`). On a stacked card and
+    /// on the kanban the badge sits inside that element, so touching it reads
+    /// the card. In the rail it sits outside it, beside the Focus control, and
+    /// a finger set on the word itself hears nothing: SwiftUI has no element
+    /// that answers to touch but stays out of the swipe order, and a second
+    /// stop that says the state again on every card would cost more than the
+    /// gap.
     private func statusBadge(stale: Bool) -> some View {
-        HStack(spacing: 3) {
+        let leads = stacked || lane == .narrow
+        return HStack(spacing: 3) {
             Group {
-                if stale && stacked {
-                    // On its own line nothing beside it can re-wrap, and the
+                if stale && leads {
+                    // Leading its line, nothing before it can re-wrap, and the
                     // kept glyph's room would only push the "?" in from the
                     // edge the name starts at.
                     Image(systemName: "questionmark")
@@ -786,16 +1167,24 @@ struct SessionCardView: View {
                 }
             }
             .font(.caption2.weight(.semibold))
+            // On the kanban the word alone gives the badge its height. The
+            // glyphs are of several heights and testing's is taller than the
+            // word, so a card would change height with its phase.
+            .frame(height: lane == .none ? nil : 0)
             Text(display.label.uppercased())
                 .font(.caption2.weight(.semibold))
                 .kerning(0.5)
                 // Stacked, the word is offered the card's width rather than
                 // its own: it stays one word, a little smaller if it must —
                 // "PLANNING" at AX5 is about 257pt of the 264 a 320pt window
-                // leaves inside a card — and never "PLANNI…". Beside the text
-                // the rail is sized to the word and these are the defaults.
-                .lineLimit(stacked ? 1 : nil)
-                .minimumScaleFactor(stacked ? 0.8 : 1)
+                // leaves inside a card — and never "PLANNI…". A narrow kanban
+                // card's word gives in the same way beside its figures, and
+                // further: at the smallest text size the narrowest column the
+                // board can have, 191pt, leaves "PLANNING" three quarters of
+                // its width. Beside the text the rail is sized to the word
+                // and these are the defaults.
+                .lineLimit(leads ? 1 : nil)
+                .minimumScaleFactor(lane == .narrow ? 0.7 : leads ? 0.8 : 1)
         }
         .foregroundStyle(statusColor)
         .accessibilityHidden(true)
@@ -891,8 +1280,8 @@ struct SessionCardView: View {
 
     /// Where the session has moved to, when it has: its live folder, real
     /// and neither its project's nor its own name (`Session.movedTo`). The
-    /// face says "in web"; under its project's label a card that has not
-    /// moved says nothing, the label having said it for every card under it.
+    /// face says "in web"; a card that has not moved says nothing, its
+    /// project's label, or on the kanban its own line, having said it.
     private var placeFact: String? { session.movedTo }
 
     /// The project the card is grouped under, for More Content; nothing in
@@ -920,8 +1309,9 @@ struct SessionCardView: View {
 }
 
 /// The meta line's facts by name, in its order, for VoiceOver's More Content
-/// rotor, the card's project among them now that its section says it rather
-/// than its face. Computed rather than stored: the key type is not Sendable.
+/// rotor. The card's project is among them: off the kanban its section says
+/// it rather than its face. Computed rather than stored: the key type is not
+/// Sendable.
 private extension AccessibilityCustomContentKey {
     static var machine: Self { Self("Machine", id: "machine") }
     static var project: Self { Self("Project", id: "project") }
@@ -934,7 +1324,8 @@ private extension AccessibilityCustomContentKey {
 
 /// The card's one control, living in the rail beneath the status badge — or,
 /// on a card stacked at an accessibility size, on a line of its own under the
-/// text, where it does add a 44pt line.
+/// text, where it does add a 44pt line. On the kanban it stands in the room
+/// the card leaves for it (`SessionCardView.focusRoom`).
 ///
 /// Split out of the old FocusRow, a full-width footer behind a divider: cards
 /// WITH a control stood visibly taller than cards without one, which made the
@@ -1095,12 +1486,36 @@ private extension View {
     }
 }
 
+/// The corner a kanban card's Focus and the room left for it share: the
+/// trailing one at the foot of each (`SessionCardView.focusRoom`).
+private enum FocusCorner {
+    enum Horizontal: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat { context[.trailing] }
+    }
+    enum Vertical: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat { context[.bottom] }
+    }
+}
+
+private extension HorizontalAlignment {
+    static let focusCorner = HorizontalAlignment(FocusCorner.Horizontal.self)
+}
+
+private extension VerticalAlignment {
+    static let focusCorner = VerticalAlignment(FocusCorner.Vertical.self)
+}
+
+private extension Alignment {
+    static let focusCorner = Alignment(horizontal: .focusCorner, vertical: .focusCorner)
+}
+
 /// What the last tap came back with, or why the control is disabled.
 ///
 /// Its own line because it is prose, it changes length, and it is the one part
 /// of the card a screen reader should announce as it updates.
 private struct FocusStatusLine: View {
     @Environment(SessionStore.self) private var store
+    @Environment(\.laneCard) private var lane
     let session: Session
     let host: Host?
     let now: Date
@@ -1108,6 +1523,15 @@ private struct FocusStatusLine: View {
     private var name: String { host.map { store.machineLabel(for: $0) } ?? "" }
     private var online: Bool { host.map { store.isMachineOnline($0.machine.id) } ?? false }
     private var state: SessionStore.FocusState? { store.focus[session.id] }
+
+    /// What stands above the line. A narrow kanban card's Focus hangs 4pt
+    /// below the text, so there the line starts 8 down, 4 clear of Focus.
+    /// Right under a kanban card's Resume it needs nothing: the button brings
+    /// 6pt of its own.
+    private var lead: CGFloat {
+        if lane != .none && state?.resumeOffered == true { return 0 }
+        return lane == .narrow ? Theme.Space.xs : Theme.Space.xxs
+    }
 
     /// Why the control is disabled. A machine the board has never seen gets the
     /// hint about the listener; one it has seen says when it left.
@@ -1143,7 +1567,7 @@ private struct FocusStatusLine: View {
             }
         }
         .font(.caption)
-        .padding(.top, Theme.Space.xxs)
+        .padding(.top, lead)
         .motion(.snappy, value: state)
         .motion(.snappy, value: beat)
         .accessibilityElement(children: .combine)

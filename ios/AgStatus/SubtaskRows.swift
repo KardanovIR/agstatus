@@ -229,6 +229,10 @@ struct SubtaskBlock: View {
 /// limit's name does at these sizes (`LimitMeter`), then the state and the
 /// activity, the state leading under the badge. Three across, at AX5 the task
 /// and the activity came down to four letters each, "revi…" beside "Ru…".
+///
+/// A narrow kanban card's badge leads as well, but its text is never that
+/// large: its rows stay on one line, their states at the trailing edge, under
+/// its time and its tokens figure.
 private struct SubtaskRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let item: Subtask
