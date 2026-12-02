@@ -429,7 +429,14 @@ struct SessionCardView: View {
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
                 VStack(alignment: .trailing, spacing: Self.railGap) {
-                    statusBadge(stale: stale)
+                    // As wide as the rail, so a wider reading going out has
+                    // the rail's room as well as the gap beside it.
+                    RollingReading(reading: CardReading(state: display, stale: stale), edge: .trailing,
+                                   room: .rail(hosted: session.host != nil)) {
+                        statusBadge($0.state, stale: $0.stale)
+                            .fixedSize()
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
                     // A card with no machine keeps the room's height and none
                     // of its width: it is as tall as the cards beside it, and
                     // its name has the width.
@@ -593,9 +600,18 @@ struct SessionCardView: View {
             // All the width the figures leave, in its own frame. Beside a
             // Spacer it was offered half of it, and "BLOCKED" was cut where
             // it had room.
-            statusBadge(stale: stale)
-                .fixedSize(horizontal: whole, vertical: false)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if stale {
+                statusBadge(stale: true)
+                    .fixedSize(horizontal: whole, vertical: false)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                // Each reading laid out in that width, as it is at rest.
+                RollingReading(reading: CardReading(state: display, stale: false), edge: .leading, room: .line) {
+                    statusBadge($0.state, stale: $0.stale)
+                        .fixedSize(horizontal: whole, vertical: false)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
             figures().layoutPriority(1)
         }
     }
@@ -1173,6 +1189,13 @@ struct SessionCardView: View {
     /// stop that says the state again on every card would cost more than the
     /// gap.
     private func statusBadge(stale: Bool) -> some View {
+        statusBadge(display, stale: stale)
+    }
+
+    /// The badge for `state`, which on the kanban is a reading that rolls in
+    /// as the card's state changes, and the one it rolls out from
+    /// (`RollingReading`). Everywhere else it is the card's own.
+    private func statusBadge(_ state: DisplayStatus, stale: Bool) -> some View {
         let leads = stacked || lane == .narrow
         return HStack(spacing: 3) {
             Group {
@@ -1182,7 +1205,7 @@ struct SessionCardView: View {
                     // edge the name starts at.
                     Image(systemName: "questionmark")
                 } else {
-                    Image(systemName: Theme.symbol(for: display))
+                    Image(systemName: Theme.symbol(for: state))
                         .opacity(stale ? 0 : 1)
                         .overlay(alignment: .trailing) {
                             if stale { Image(systemName: "questionmark") }
@@ -1194,7 +1217,7 @@ struct SessionCardView: View {
             // glyphs are of several heights and testing's is taller than the
             // word, so a card would change height with its phase.
             .frame(height: lane == .none ? nil : 0)
-            Text(display.label.uppercased())
+            Text(state.label.uppercased())
                 .font(.caption2.weight(.semibold))
                 .kerning(0.5)
                 // Stacked, the word is offered the card's width rather than
@@ -1209,7 +1232,7 @@ struct SessionCardView: View {
                 .lineLimit(leads ? 1 : nil)
                 .minimumScaleFactor(lane == .narrow ? 0.7 : leads ? 0.8 : 1)
         }
-        .foregroundStyle(statusColor)
+        .foregroundStyle(Theme.color(for: state))
         .accessibilityHidden(true)
     }
 

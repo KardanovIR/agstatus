@@ -418,11 +418,12 @@ final class SessionStore {
 
     /// A `session` frame of the stream: the card it is about, as it is now.
     ///
-    /// Applied at once, unless the kanban has cards in flight: then it waits
-    /// for them to land (`HeldFrames`).
+    /// Applied at once, unless the kanban has cards in flight, or a card's
+    /// reading rolling: then it waits for them to land (`HeldFrames`,
+    /// `CardFlights.settles`).
     private func receive(_ session: Session) {
         let now = CardFlights.now
-        if held.holds(.frame(session), landing: flights?.landing ?? 0, at: now) {
+        if held.holds(.frame(session), landing: flights?.settles ?? 0, at: now) {
             traceHeld("\(session.id) waits")
             waitForLanding()
             return
@@ -451,7 +452,7 @@ final class SessionStore {
     /// A `remove` frame of the stream. While the kanban has cards in flight
     /// it waits for them to land, as a frame does (`receive`).
     private func remove(_ id: String) {
-        if held.holds(.removal(id), landing: flights?.landing ?? 0, at: CardFlights.now) {
+        if held.holds(.removal(id), landing: flights?.settles ?? 0, at: CardFlights.now) {
             traceHeld("\(id) leaves when they land")
             waitForLanding()
             return
@@ -547,7 +548,7 @@ final class SessionStore {
     /// How long what waits has left to wait; nil when that is no time at all,
     /// or nothing waits.
     private var untilHeldApply: TimeInterval? {
-        held.remaining(landing: flights?.landing ?? 0, at: CardFlights.now)
+        held.remaining(landing: flights?.settles ?? 0, at: CardFlights.now)
     }
 
     /// The kanban is showing, with these cards in flight, or with nil is not.
@@ -1124,6 +1125,9 @@ final class SessionStore {
         // changes a board to order.
         DemoPace.verify()
         DemoScript.verify()
+        // What a card does when its state changes: when its reading rolls,
+        // and when its edge is marked.
+        KanbanReading.verify()
         // The forgiveness rule is the one part of the streak a screenshot
         // cannot show: a bar reading "14 days" looks the same whether the
         // window arithmetic is right or wrong. With no test target in this

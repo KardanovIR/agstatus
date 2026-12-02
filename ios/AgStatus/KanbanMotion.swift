@@ -753,6 +753,20 @@ final class CardFlights {
 
     /// Whether anything is in flight, as of now.
     var inFlight: Bool { Self.now < landing }
+
+    /// When the last card's reading to roll has landed (`RollingReading`), by
+    /// `now`. Only the store waits for it: a rolling card has not moved, so
+    /// a tap on its Focus brings the right window forward.
+    private(set) var turning: TimeInterval = 0
+
+    /// A card's reading has set off, and lands in `seconds`.
+    func turn(for seconds: TimeInterval) {
+        turning = max(turning, Self.now + seconds)
+    }
+
+    /// When what the stream says can be drawn without stopping anything that
+    /// moves: the later of the landing and the turning.
+    var settles: TimeInterval { max(landing, turning) }
 }
 
 private struct CardFlightsKey: EnvironmentKey {
@@ -832,6 +846,9 @@ private struct CardMoves: ViewModifier {
                 transaction.animation = moves ? MoveCues.Cue.shifting(after: cues.closing).animation : nil
             }
             .environment(\.easesColour, moves)
+            // And how a card draws a new state: its reading rolls, its edge is
+            // marked, or both are drawn (`RollingReading`, `ReadingMark`).
+            .environment(\.readingChange, ReadingChange(isLive: isLive, moves: moves))
             .onChange(of: generation) {
                 if moves { flights.setOff(for: cues.settles) }
             }
@@ -1108,7 +1125,8 @@ private struct Settles: GeometryEffect {
 
 /// The mark where a card has landed: its edge in its state's full ink, which
 /// goes back, once, to the edge it has. Drawn exactly over that edge, so that
-/// only a colour changes.
+/// only a colour changes. A card whose state changes where it stands is
+/// marked on the same line, at about half that strength (`ReadingMark`).
 ///
 /// By Core Animation, and not SwiftUI, so that nothing runs in the app while
 /// it is there. For as long as SwiftUI animates anything, every frame goes
@@ -1133,7 +1151,9 @@ private struct LandingMark: UIViewRepresentable {
     func makeUIView(context: Context) -> MarkView { MarkView(flight: flight) }
 
     func updateUIView(_ view: MarkView, context: Context) {
-        view.mark(flight, in: state, move: context.transaction.cardMove, eases: context.environment.easesColour,
+        // How this pass draws a change of state, which says whether the ink
+        // eases too: `.rolled` exactly where `easesColour` is set.
+        view.mark(flight, in: state, move: context.transaction.cardMove, change: context.environment.readingChange,
                   after: launch)
     }
 }
@@ -1166,33 +1186,54 @@ private final class MarkView: UIView {
             .cgPath
     }
 
-    fileprivate func mark(_ flight: Double, in state: DisplayStatus, move: CardMove, eases: Bool,
+    fileprivate func mark(_ flight: Double, in state: DisplayStatus, move: CardMove, change: ReadingChange,
                           after launch: TimeInterval) {
-        if state != self.state {
+        let was = self.state
+        if state != was {
             let ink = UIColor(Theme.color(for: state)).cgColor
             // A mark that shows takes its new ink as the card's own edge does,
-            // where that eases. In one frame, the full-ink line switched colour
-            // over an edge that had not.
-            if eases, self.state != nil, let shown = edge.presentation(), shown.opacity > 0 {
-                let change = CABasicAnimation(keyPath: #keyPath(CAShapeLayer.strokeColor))
-                change.fromValue = shown.strokeColor
-                change.toValue = ink
-                change.duration = KanbanMotion.colour
+            // where that eases: in a pass that moves (`ReadingMark.easesInk`),
+            // a landing mark and a mark for a change in place alike. In one
+            // frame, the full-ink line switched colour over an edge that had
+            // not.
+            if was != nil, let shown = edge.presentation(), ReadingMark.easesInk(change, showing: shown.opacity) {
+                let ease = CABasicAnimation(keyPath: #keyPath(CAShapeLayer.strokeColor))
+                ease.fromValue = shown.strokeColor
+                ease.toValue = ink
+                ease.duration = KanbanMotion.colour
                 // Near the glide the card's edge eases on.
-                change.timingFunction = CAMediaTimingFunction(controlPoints: 0.6, 0, 0.4, 1)
-                edge.add(change, forKey: Self.ink)
+                ease.timingFunction = CAMediaTimingFunction(controlPoints: 0.6, 0, 0.4, 1)
+                edge.add(ease, forKey: Self.ink)
             }
             self.state = state
             edge.strokeColor = ink
         }
-        guard flight != self.flight else { return }
+        guard flight != self.flight else {
+            // Where it stands: the mark for a change in place (`ReadingMark`).
+            guard let was, was != state else { return }
+            let showing = edge.presentation()?.opacity ?? 0
+            switch ReadingMark.plan(was: was, now: state, change: change,
+                                    landing: edge.animation(forKey: Self.landing) != nil, showing: showing,
+                                    since: CardFlights.now - rose,
+                                    increased: traitCollection.accessibilityContrast == .high) {
+            case .none:
+                break
+            case .fade:
+                edge.removeAnimation(forKey: Self.change)
+                edge.removeAnimation(forKey: Self.landing)
+                play([showing, 0], at: [0, 1], for: KanbanMotion.markLoss, after: 0, as: Self.loss)
+            case .mark(let values, let times, let duration):
+                play(values, at: times, for: duration, after: 0, as: Self.change)
+                rose = CardFlights.now
+            }
+            return
+        }
         self.flight = flight
         // A card that sets off again loses the mark it wears, or the one it
         // was going to: it has not landed there after all. Its ink goes on
         // easing.
         let showing = edge.presentation()?.opacity ?? 0
-        edge.removeAnimation(forKey: Self.loss)
-        edge.removeAnimation(forKey: Self.landing)
+        for key in [Self.change, Self.loss, Self.landing] { edge.removeAnimation(forKey: key) }
         if showing > 0 { play([showing, 0], at: [0, 1], for: KanbanMotion.markLoss, after: 0, as: Self.loss) }
         switch move {
         case .none, .drawn:
@@ -1200,18 +1241,26 @@ private final class MarkView: UIView {
         case .marked:
             // At once, and for long enough to be found.
             play([1, 1, 0], at: [0, 0.9, 1], for: KanbanMotion.markHeld, after: 0, as: Self.landing)
+            rose = CardFlights.now
         case .carried:
             let length = KanbanMotion.markRise + KanbanMotion.markFall
             play([0, 1, 0], at: [0, KanbanMotion.markRise / length, 1], for: length,
                  after: launch + KanbanMotion.mark, as: Self.landing)
+            rose = CardFlights.now + launch + KanbanMotion.mark
         }
     }
 
-    /// The mark's animations: its ink, the mark it loses as it sets off
-    /// again, and the one where it lands.
+    /// When its edge last rose, or will: a landing counts. A change in place
+    /// is marked no sooner than `ReadingMotion.markApart` after it.
+    private var rose = -Double.infinity
+
+    /// The mark's animations: its ink; the mark it loses as it sets off
+    /// again; the mark where it lands; and the mark for a change where it
+    /// stands, on the same line, so a card has one mark at a time.
     private static let ink = "ink"
     private static let loss = "loss"
     private static let landing = "landing"
+    private static let change = "change"
 
     /// The opacity itself stays at nothing, so there is nothing to put back.
     private func play(_ values: [Float], at times: [Double], for duration: TimeInterval, after wait: TimeInterval,

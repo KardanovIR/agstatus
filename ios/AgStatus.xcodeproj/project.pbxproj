@@ -32,6 +32,7 @@
 		A10000000000000000000017 /* KanbanLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000019 /* KanbanLayout.swift */; };
 		A10000000000000000000018 /* KanbanMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000020 /* KanbanMotion.swift */; };
 		A10000000000000000000019 /* KanbanBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000021 /* KanbanBoard.swift */; };
+		A10000000000000000000021 /* KanbanReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000023 /* KanbanReading.swift */; };
 		A10000000000000000000020 /* LimitsPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000022 /* LimitsPanel.swift */; };
 /* End PBXBuildFile section */
 
@@ -63,6 +64,7 @@
 		B10000000000000000000019 /* KanbanLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KanbanLayout.swift; sourceTree = "<group>"; };
 		B10000000000000000000020 /* KanbanMotion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KanbanMotion.swift; sourceTree = "<group>"; };
 		B10000000000000000000021 /* KanbanBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KanbanBoard.swift; sourceTree = "<group>"; };
+		B10000000000000000000023 /* KanbanReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KanbanReading.swift; sourceTree = "<group>"; };
 		B10000000000000000000022 /* LimitsPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LimitsPanel.swift; sourceTree = "<group>"; };
 		C10000000000000000000001 /* AgStatus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AgStatus.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -99,6 +101,7 @@
 				B10000000000000000000019 /* KanbanLayout.swift */,
 				B10000000000000000000020 /* KanbanMotion.swift */,
 				B10000000000000000000021 /* KanbanBoard.swift */,
+				B10000000000000000000023 /* KanbanReading.swift */,
 				B10000000000000000000022 /* LimitsPanel.swift */,
 				B10000000000000000000005 /* SessionCardView.swift */,
 				B10000000000000000000015 /* UsageDetailView.swift */,
@@ -209,6 +212,7 @@
 				A10000000000000000000017 /* KanbanLayout.swift in Sources */,
 				A10000000000000000000018 /* KanbanMotion.swift in Sources */,
 				A10000000000000000000019 /* KanbanBoard.swift in Sources */,
+				A10000000000000000000021 /* KanbanReading.swift in Sources */,
 				A10000000000000000000020 /* LimitsPanel.swift in Sources */,
 				A10000000000000000000005 /* SessionCardView.swift in Sources */,
 				A10000000000000000000013 /* UsageDetailView.swift in Sources */,
