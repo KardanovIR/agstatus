@@ -212,6 +212,10 @@ final class SessionStore {
     @ObservationIgnored private let sse = SSEClient()
     @ObservationIgnored private var streamTask: Task<Void, Never>?
     @ObservationIgnored private var demoTask: Task<Void, Never>?
+    #if DEBUG
+    /// AGSTATUS_DEMO_SCRIPT as it plays (`runScript`).
+    @ObservationIgnored private var scriptTask: Task<Void, Never>?
+    #endif
     @ObservationIgnored private var cachedPairCode: (code: PairCode, fetchedAt: Date)?
     /// Per session: the ack deadline while pending, or the fade while ok.
     @ObservationIgnored private var focusTimers: [String: Task<Void, Never>] = [:]
@@ -1153,22 +1157,23 @@ final class SessionStore {
     /// demo began. A step's changes are one update of the board, and they take
     /// the store's own paths: frames go through `receive` and `remove`, as the
     /// stream's do, and a list through `takeSnapshot`, as a reconnect's does.
-    /// Each is made to the cards as a server has them, with the frames that
-    /// still wait here already taken (`HeldFrames`).
+    /// Each is made to the cards as a server has them, with everything that
+    /// still waits here already taken (`HeldFrames`): a card that waits to
+    /// come is there, and one that waits to leave is gone.
     private func runScript(_ steps: [DemoScript.Step]) {
         guard !steps.isEmpty else { return }
         let start = ContinuousClock.now
-        Task { [weak self] in
+        scriptTask = Task { [weak self] in
             for step in steps {
                 try? await Task.sleep(until: start + .milliseconds(step.at), tolerance: .zero, clock: .continuous)
-                guard let self, self.connection == .demo else { return }
+                guard let self, !Task.isCancelled, self.connection == .demo else { return }
                 Logger.kanban.info("script: \(step.source, privacy: .public)")
                 if step.isList {
-                    let board = self.sessions.map { self.held.latest($0) }
+                    let board = self.held.applied(to: self.sessions)
                     self.takeSnapshot(step.changes.reduce(board) { $1.applied(to: $0) })
                 } else {
                     for change in step.changes {
-                        let board = self.sessions.map { self.held.latest($0) }
+                        let board = self.held.applied(to: self.sessions)
                         if case .remove(let id) = change {
                             self.remove(id)
                         } else if let frame = change.frame(over: board) {
@@ -1209,6 +1214,11 @@ final class SessionStore {
     private func stopDemoTask() {
         demoTask?.cancel()
         demoTask = nil
+        #if DEBUG
+        // A demo started again plays its script from the start, once.
+        scriptTask?.cancel()
+        scriptTask = nil
+        #endif
     }
 
     /// Puts `list` on the board in place of the cards it holds, as everything
@@ -1320,11 +1330,22 @@ struct HeldFrames {
     }
 
     #if DEBUG
-    /// The board's `card`, or the latest frame that waits to take its place:
-    /// what a script's next change is made to.
-    func latest(_ card: Session) -> Session {
-        for case .frame(let session) in waiting.reversed() where session.id == card.id { return session }
-        return card
+    /// `board` as it is once everything that waits is applied to it, in the
+    /// order it came, as the store applies it: what a script's next change is
+    /// made to.
+    func applied(to board: [Session]) -> [Session] {
+        waiting.reduce(into: board) { cards, change in
+            switch change {
+            case .frame(let session):
+                if let index = cards.firstIndex(where: { $0.id == session.id }) {
+                    cards[index] = session
+                } else {
+                    cards.insert(session, at: 0)
+                }
+            case .removal(let id):
+                cards.removeAll { $0.id == id }
+            }
+        }
     }
     #endif
 
@@ -1625,6 +1646,20 @@ extension SessionStore {
         board.frame(card("a", .coding, "1"))
         board.refresh(fetched)
         assert(said(board) == "1" && said(board, "b") == "fetched", "a fetch, with the later report kept")
+
+        // A script's next change is made to the board with everything that
+        // waits applied: a card that waits to come is there to be changed,
+        // and one that waits to leave is gone.
+        board = inFlight()
+        board.frame(card("n", .coding, "new"))
+        board.remove("b")
+        board.frame(card("a", .testing, "1"))
+        let made = board.held.applied(to: board.cards)
+        var landed = board
+        landed.applyHeld()
+        assert(made == landed.cards && made.map(\.id) == ["n", "a"], "what a script is made to")
+        assert(DemoScript.Change.say(id: "n", message: "2").frame(over: made)?.message == "2",
+               "a card that waits to come can be changed")
 
         // Cards setting off again and again hold nothing for over a second,
         // and from then on a frame waits out a second of its own.
