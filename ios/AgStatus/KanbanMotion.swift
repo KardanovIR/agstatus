@@ -453,10 +453,18 @@ struct CardColumns: Layout {
             // From whatever is showing, at rest or mid-flight. Mid-flight it
             // keeps its pace, as the cards do. Without it, a board scrolled
             // to its end, whose place on the screen is the height's to
-            // decide, stopped in a single frame under cards that had not.
+            // decide, stopped in a single frame under cards that had not. But
+            // it goes no further that way than the pace would take it in the
+            // steps the move it cuts short had left, which near that move's
+            // end is nothing, however steep the move is per step. Counted in
+            // full, a change held for a landing, which comes in the last
+            // moments of the move before, swung the height 9 to 19pt the
+            // wrong way, and moved every card on a board scrolled to its end.
             let left = CGFloat(Double(generation) - step)
-            let inFlight = step != Double(cache.generation)
-            cache.excess = inFlight ? cache.pace * left - (height - cache.shown) : 0
+            let unfinished = CGFloat(max(0, Double(cache.generation) - step))
+            // `excess * u * (1 - u)²` is never more than 4/27 of it.
+            let most = 27 / 4 * abs(cache.pace) * unfinished
+            cache.excess = min(max(cache.pace * left - (height - cache.shown), -most), most)
             cache.from = cache.shown
             cache.fromStep = step
             cache.target = height
@@ -1315,3 +1323,52 @@ final class CardSight: @unchecked Sendable {
         done = HiddenCards.Edges()
     }
 }
+
+// MARK: - Checks
+
+#if DEBUG
+extension CardColumns {
+    /// The height the columns report through moves (`Cache`), run with the
+    /// kanban's other tables (`Lane.verify`): a change that cuts another
+    /// short. A capture shows one timing; these are about every step.
+    static func verify() {
+        var cache = Cache()
+        let sight = CardSight()
+        // One pass of the Layout over cards `height` tall, `step` of the way
+        // to `generation`; there, unless it says.
+        func pass(_ height: CGFloat, generation: Int, step: Double? = nil) -> CGFloat {
+            var columns = CardColumns(track: 371.3, columnGap: 24, cardGap: 4, lead: 8, sight: sight,
+                                      generation: generation)
+            if let step { columns.animatableData = step }
+            return columns.eased(height, &cache)
+        }
+        // A board as it is first drawn, with cards `height` tall.
+        func board(_ height: CGFloat) {
+            cache = Cache()
+            _ = pass(height, generation: 0)
+        }
+        let steps = Array(stride(from: 0.0, through: 1, by: 0.125))
+
+        // A change held for a landing comes in the last moments of the move
+        // before. It takes the height straight on: none of the old move's
+        // pace, which per step is steep however little of it is left. Counted
+        // in full, the height went 16pt the wrong way, and 7 when the change
+        // took it back up.
+        for (again, label) in [(CGFloat(889), "the same height"), (1000, "back up")] {
+            board(1000)
+            for step in steps { _ = pass(889, generation: 1, step: step * 0.999_999_988) }
+            let path = stride(from: 0.999_999_988, through: 2, by: 0.01).map { pass(again, generation: 2, step: $0) }
+            assert(path.allSatisfy { $0 >= 889 - 0.01 && $0 <= again + 0.01 }, "held for a landing: \(label)")
+            assert(zip(path, path.dropFirst()).allSatisfy { $1 >= $0 - 0.01 }, "\(label): one way")
+        }
+        // A change in the middle of a move keeps the move's pace: turned back
+        // at 0.4 of the way, the height goes on down a little first.
+        board(1000)
+        _ = pass(889, generation: 1, step: 0)
+        _ = pass(889, generation: 1, step: 0.4)
+        let turned = pass(1000, generation: 2, step: 0.4)
+        assert(pass(1000, generation: 2, step: 0.41) < turned && pass(1000, generation: 2) == 1000,
+               "turned in mid-move")
+    }
+}
+#endif

@@ -498,6 +498,8 @@ extension Lane {
         verifyHidden()
         verifyGate()
         verifyCues()
+        // The columns' height, and the room a board at its end keeps.
+        CardColumns.verify()
     }
 
     private static func card(_ id: String, _ status: AgentStatus = .coding, in folder: String = "api",
