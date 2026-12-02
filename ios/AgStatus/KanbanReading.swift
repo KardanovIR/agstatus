@@ -89,6 +89,10 @@ enum ReadingMotion {
     /// finds the reading it rolls to still wholly below the window, and takes
     /// its place: at most one unseen reading ever waits.
     static let unseen: TimeInterval = 0.06
+    /// The most a roll's clock runs from one frame to the next: a frame and a
+    /// half at 60 a second, so a frame dropped here and there costs it almost
+    /// nothing, and a pass that holds the main thread stops it (`Roll`).
+    static let frameMost: TimeInterval = 0.025
 
     // The mark: the card's edge drawn in its new ink, over its own edge.
 
@@ -128,13 +132,36 @@ enum ReadingMotion {
 /// The roll: `KanbanMotion.glide`, from rest, never past. Two that overlap are
 /// summed by SwiftUI, each from rest, so a strip given another reading in
 /// mid-roll keeps its speed and carries on to the newest.
+///
+/// Its clock runs on the frames it is drawn in, a frame and a half at most
+/// from one to the next (`ReadingMotion.frameMost`), so a pass that holds the
+/// main thread stops the strip where it is, and it goes on from there rather
+/// than jumping to where the time would have taken it. A roll set off in the
+/// pass of a change, as one added to a strip still rolling is, had that pass
+/// and the next take its first frames: in the simulator the strip then went 5
+/// to 9pt in a frame, more when the rest of an update split in two followed at
+/// once (`SessionStore.untilHeldApply`). At the frames' own pace, 60 or 120 a
+/// second, the clock is the time.
 private struct Roll: CustomAnimation {
     let duration: TimeInterval
 
     nonisolated func animate<V: VectorArithmetic>(value: V, time: TimeInterval,
                                                   context: inout AnimationContext<V>) -> V? {
-        time < duration ? value.scaled(by: KanbanMotion.glide(time / duration)) : nil
+        var clock = context.state[RollClock.self]
+        clock.run += min(max(0, time - clock.seen), ReadingMotion.frameMost)
+        clock.seen = time
+        context.state[RollClock.self] = clock
+        return clock.run < duration ? value.scaled(by: KanbanMotion.glide(clock.run / duration)) : nil
     }
+}
+
+/// How far a roll has run, by its frames (`Roll`), and the time it was last
+/// asked at.
+private struct RollClock: AnimationStateKey {
+    var seen: TimeInterval = 0
+    var run: TimeInterval = 0
+
+    static var defaultValue: RollClock { RollClock() }
 }
 
 // MARK: - Which changes roll
