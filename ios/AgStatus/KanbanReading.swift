@@ -535,21 +535,23 @@ enum ReadingMark {
         /// marked where it lands), a mark that shows already and only takes
         /// the new ink, or a burst whose mark has been and gone.
         case none
-        /// A mark that shows goes, as quickly as a card setting off loses
-        /// one: the change it was for has been drawn over.
+        /// The mark for a change in place goes, if it is due or showing: as
+        /// quickly as a card setting off loses one, the change it was for
+        /// having been drawn over. A landing mark stays.
         case fade
         /// A mark: its opacity at each of `times`, of `duration`, from now.
         case mark(values: [Float], times: [Double], duration: TimeInterval)
     }
 
-    /// From `was` to `now`, with the card where it stood. `landing` is
-    /// whether a landing mark is due or showing, `showing` how strong a mark
-    /// is drawn now, `since` how long since the card's edge last rose (a
-    /// landing counts), and `increased` Increase Contrast.
+    /// From `was` to `now`, with the card where it stood. `landing` and
+    /// `reading` are whether a landing mark, or a mark for a change in place,
+    /// is due or showing; `showing` how strong a mark is drawn now; `since`
+    /// how long since the card's edge last rose (a landing counts); and
+    /// `increased` Increase Contrast.
     static func plan(was: DisplayStatus, now: DisplayStatus, change: ReadingChange, landing: Bool,
-                     showing: Float, since: TimeInterval, increased: Bool) -> Plan {
+                     reading: Bool, showing: Float, since: TimeInterval, increased: Bool) -> Plan {
         guard was != now else { return .none }
-        if change == .drawn { return showing > 0 ? .fade : .none }
+        if change == .drawn { return reading ? .fade : .none }
         // Red is the alarm's alone, and a card that is blocked has always
         // flown to Needs you, where it is marked as it lands.
         guard now != .blocked, !landing, showing < ReadingMotion.markGone,
@@ -753,18 +755,21 @@ enum KanbanReading {
     /// The mark: how it comes, how often, and in what ink.
     private static func verifyMark() {
         func plan(_ was: DisplayStatus = .planning, _ now: DisplayStatus = .coding, _ change: ReadingChange = .rolled,
-                  landing: Bool = false, showing: Float = 0, since: TimeInterval = .infinity,
+                  landing: Bool = false, reading: Bool = false, showing: Float = 0, since: TimeInterval = .infinity,
                   increased: Bool = false) -> ReadingMark.Plan {
-            ReadingMark.plan(was: was, now: now, change: change, landing: landing, showing: showing, since: since,
-                             increased: increased)
+            ReadingMark.plan(was: was, now: now, change: change, landing: landing, reading: reading,
+                             showing: showing, since: since, increased: increased)
         }
         guard case .mark(let values, let times, let duration) = plan() else { return assertionFailure("a mark") }
         assert(plan(.coding, .coding) == .none, "no change, no mark")
         assert(plan(landing: true) == .none, "the landing mark takes the ink")
         assert(plan(showing: 0.3) == .none, "a mark that shows only takes the new ink")
         assert(plan(since: 1.2) == .none && plan(since: ReadingMotion.markApart) != .none, "one to a burst")
-        assert(plan(.planning, .coding, .drawn) == .none && plan(.planning, .coding, .drawn, showing: 0.3) == .fade,
-               "drawn: none, and one showing goes")
+        assert(plan(.planning, .coding, .drawn) == .none, "drawn: no mark")
+        assert(plan(.planning, .coding, .drawn, reading: true) == .fade
+               && plan(.planning, .coding, .drawn, reading: true, showing: 0.3) == .fade,
+               "and one for a change in place goes, due or showing")
+        assert(plan(.planning, .coding, .drawn, landing: true, showing: 0.8) == .none, "a landing mark stays")
         assert(plan(.coding, .blocked) == .none && plan(.coding, .blocked, .marked) == .none, "never red")
         assert(ReadingMark.easesInk(.rolled, showing: 0.3) && !ReadingMark.easesInk(.marked, showing: 0.3)
                && !ReadingMark.easesInk(.rolled, showing: 0), "the ink eases where it shows and things move")
@@ -793,7 +798,8 @@ enum KanbanReading {
         var rose = -Double.infinity
         for change in [0.0, 0.6, 1.4, 3.0, 3.5] {
             let showing = drawn.map { Float(opacity(at: change - $0.start, $0.values, $0.times, $0.duration)) } ?? 0
-            if case .mark(let values, let times, let duration) = plan(showing: showing, since: change - rose) {
+            if case .mark(let values, let times, let duration) = plan(reading: showing > 0, showing: showing,
+                                                                     since: change - rose) {
                 drawn = (change, values, times, duration)
                 rose = change
                 onsets += 1
