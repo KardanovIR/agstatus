@@ -258,7 +258,7 @@ private struct Pulse: CustomAnimation {
 /// nothing has to be timed.
 struct MoveCues: Equatable {
     enum Cue: Equatable {
-        /// It changed column.
+        /// It changed column, or moved itself within one.
         case carried(after: TimeInterval)
         /// It makes room for one that has come, or closes a gap. `place` is
         /// how many cards set off before it, in a ripple.
@@ -275,16 +275,16 @@ struct MoveCues: Equatable {
             }
         }
 
-        /// When the card sets off, if it changed column.
+        /// When the card sets off, if it is carried.
         fileprivate var launch: TimeInterval {
             if case .carried(let after) = self { after } else { 0 }
         }
     }
 
-    /// The cards that change column, part or are new. Every other card that
+    /// The cards that are carried, part or are new. Every other card that
     /// moves is closing a gap.
     private var cues: [String: Cue] = [:]
-    /// When the last card to change column sets off.
+    /// When the last card to be carried sets off.
     private var last: TimeInterval = 0
     /// When every gap starts to close, and the board's height with it
     /// (`CardColumns.Cache`).
@@ -303,16 +303,19 @@ struct MoveCues: Equatable {
     init() {}
 
     /// The move from `old` to `new`: the cards' ids, column by column, top to
-    /// bottom.
-    init(from old: [[String]], to new: [[String]]) {
+    /// bottom. `within` are the cards that moved themselves within their
+    /// column (`ColumnPlaces.movedWithin`), which are carried as the cards
+    /// that change column are: they pass over the cards between, which make
+    /// room for them as for any card that comes or goes.
+    init(from old: [[String]], to new: [[String]], within: Set<String> = []) {
         var was: [String: Int] = [:]
         for (column, ids) in old.enumerated() {
             for id in ids { was[id] = column }
         }
-        // The cards that changed column go one after another, in the order
-        // of the columns they are going to. Needs you is the first.
+        // The cards that are carried go one after another, in the order of
+        // the columns they are going to. Needs you is the first.
         for (column, ids) in new.enumerated() {
-            for id in ids where was[id] != nil && was[id] != column {
+            for id in ids where was[id] != nil && (was[id] != column || within.contains(id)) {
                 let step = min(cues.count, KanbanMotion.launches - 1)
                 last = Double(step) * KanbanMotion.launchGap
                 cues[id] = .carried(after: last)
@@ -325,15 +328,17 @@ struct MoveCues: Equatable {
             closing = KanbanMotion.gapAfterLeave
         }
         for (column, ids) in new.enumerated() {
-            part(ids, in: column, was: was, before: column < old.count ? old[column] : [])
+            part(ids, in: column, was: was, before: column < old.count ? old[column] : [], within: within)
         }
     }
 
     /// Below each card that has come to a column, the cards make room for it,
     /// the top one first. One with a gap above it to close as well is left to
-    /// close it, with the board's height.
-    private mutating func part(_ ids: [String], in column: Int, was: [String: Int], before: [String]) {
-        let stayed = Set(ids)
+    /// close it, with the board's height. A card that moved within the column
+    /// has left a gap where it was, and come to where it is.
+    private mutating func part(_ ids: [String], in column: Int, was: [String: Int], before: [String],
+                               within: Set<String>) {
+        let stayed = Set(ids).subtracting(within)
         var closes: Set<String> = []
         var gap = false
         for id in before {
@@ -342,7 +347,7 @@ struct MoveCues: Equatable {
         var wait: TimeInterval?
         var place = 0
         for id in ids {
-            if was[id] != column {
+            if was[id] != column || within.contains(id) {
                 if was[id] == nil { cues[id] = .arriving }
                 wait = min(wait ?? .infinity, self[id].launch)
             } else if let wait, !closes.contains(id) {

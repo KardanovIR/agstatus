@@ -178,6 +178,10 @@ struct CardSlot: Equatable {
 /// `updatedAt` changes with every report, so it orders the cards that come
 /// together, which on a first fill is all of them, and after that nothing.
 ///
+/// A card that moves itself within its column, as a done card that goes idle
+/// or one filed under its first folder does, is a move like one between
+/// columns: it is lifted and carried (`movedWithin`).
+///
 /// `store.sessions` is never reordered: its order is the phone's.
 struct ColumnPlaces: Equatable {
     private struct Place: Equatable {
@@ -186,10 +190,15 @@ struct ColumnPlaces: Equatable {
         let createdAt: Int64
         /// When it came to where it is: one more than any card before it.
         let arrival: Int
-        /// What it is drawn above. `arrival` when it came from another
-        /// column; 0 when it was not on the board, so that it fades in UNDER
-        /// the cards making room for it and never over them.
+        /// What it is drawn above. A number of its own, higher than any
+        /// before it, each time it is carried somewhere: from another column,
+        /// or within its own. 0 when it was not on the board, so that it
+        /// fades in UNDER the cards making room for it and never over them.
         var lift: Int
+        /// The project In progress files it under, while it is there, kept as
+        /// it changes: a card filed under another one has moved itself, and
+        /// nothing else says so.
+        var project: ProjectKey?
 
         init(_ session: Session, arrival: Int, lift: Int) {
             lane = session.lane
@@ -197,6 +206,7 @@ struct ColumnPlaces: Equatable {
             createdAt = session.createdAt
             self.arrival = arrival
             self.lift = lift
+            project = session.lane == .inProgress ? session.projectKey : nil
         }
 
         /// Whether the card is still where it arrived. Not its project: that
@@ -238,19 +248,64 @@ struct ColumnPlaces: Equatable {
                     ? a.offset > b.offset
                     : a.element.updatedAt < b.element.updatedAt
             }
+        // The cards on the board that may have moved within their column: one
+        // that arrived again where it was, and one in progress filed under
+        // another project.
+        var stirred: Set<String> = []
         for (_, session) in arrived {
             next.arrivals += 1
             let old = next.places[session.id]
             let crosses = drawn.contains(session.id) && old?.lane != session.lane
+            if drawn.contains(session.id) && !crosses { stirred.insert(session.id) }
             next.places[session.id] = Place(session, arrival: next.arrivals,
                                             lift: crosses ? next.arrivals : old?.lift ?? 0)
         }
+        for session in sessions where session.lane == .inProgress {
+            let project = session.projectKey
+            guard let place = next.places[session.id], place.project != project else { continue }
+            next.places[session.id]?.project = project
+            if drawn.contains(session.id) { stirred.insert(session.id) }
+        }
         next.columns = Lane.allCases.map { next.order($0, of: sessions) }
         if next.columns != columns {
+            let within = Self.movedWithin(stirred, from: columns, to: next.columns)
+            for id in within {
+                next.arrivals += 1
+                next.places[id]?.lift = next.arrivals
+            }
             next.generation += 1
-            next.cues = MoveCues(from: columns, to: next.columns)
+            next.cues = MoveCues(from: columns, to: next.columns, within: Set(within))
         }
         return next
+    }
+
+    /// Of the `stirred` cards, the ones that moved themselves within their
+    /// column, top to bottom: each now stands on the other side of a card
+    /// that stayed in the column and did not move itself. A card that only
+    /// goes up or down as others come, go or move past it is not one, and nor
+    /// is one that stands where it stood, as the last done card does when it
+    /// goes idle.
+    private static func movedWithin(_ stirred: Set<String>, from old: [[String]],
+                                    to new: [[String]]) -> [String] {
+        guard !stirred.isEmpty else { return [] }
+        var moved: [String] = []
+        for (column, ids) in new.enumerated() where column < old.count {
+            let stayed = Set(old[column]).intersection(ids)
+            // How many of the cards that kept still are above each stirred
+            // one. Those keep their order among themselves, so where the
+            // count changes, the card has moved past one of them.
+            func still(_ order: [String]) -> [String: Int] {
+                var count = 0
+                var above: [String: Int] = [:]
+                for id in order where stayed.contains(id) {
+                    if stirred.contains(id) { above[id] = count } else { count += 1 }
+                }
+                return above
+            }
+            let before = still(old[column]), after = still(ids)
+            moved += ids.filter { id in after[id].map { $0 != before[id] } ?? false }
+        }
+        return moved
     }
 
     /// One column's cards, top to bottom.
@@ -282,7 +337,7 @@ struct ColumnPlaces: Equatable {
         return columns.joined().compactMap { cards[$0] }
     }
 
-    /// What `zIndex` a card has. The last card to change column is above every
+    /// What `zIndex` a card has. The last card to be carried is above every
     /// other, and stays there: cards at rest never overlap, so nothing has to
     /// lower it again — no timer, no completion, no second pass.
     func lift(of id: String) -> Double { Double(places[id]?.lift ?? 0) }
@@ -614,20 +669,47 @@ extension Lane {
         assert(places == still, "there and back between two updates")
 
         // Done to idle goes below every done card and above the cards that
-        // were idle already; back again it is the latest to finish. Neither
-        // changes column, so neither is lifted again.
-        let lift = places.lift(of: "n1")
+        // were idle already; back again it is the latest to finish. Each
+        // takes the card past cards that stayed where they were, so each is a
+        // move of its own: lifted over every other card and carried, as a card
+        // that changes column is. The cards it passes close up behind it going
+        // down, together once it has cleared, and part for it going up, from
+        // the top.
+        func lifts() -> [String: Double] {
+            Dictionary(uniqueKeysWithValues: board.map { ($0.id, places.lift(of: $0.id)) })
+        }
+        func liftedAlone(_ id: String, from prior: [String: Double]) -> Bool {
+            let now = lifts()
+            return now[id]! > prior[id]! && now.allSatisfy { $0.key == id || $0.value == prior[$0.key] }
+                && now.allSatisfy { $0.key == id || $0.value < now[id]! }
+        }
+        var prior = lifts()
         frame("n1", .idle, at: 230)
         draw()
         assert(places.columns[2] == ["a2", "w1", "a1", "d2", "d1", "d3", "n1", "i1", "i2"], "idle, below done")
+        assert(liftedAlone("n1", from: prior), "lifted over every card, and no other")
+        assert(places.cues["n1"] == .carried(after: 0) && places.cues["d2"] == .shifting(after: KanbanMotion.clearance)
+               && places.cues["d3"] == places.cues["d2"], "carried down past cards that close up behind it")
+        prior = lifts()
         frame("n1", .done, at: 240)
         draw()
         assert(places.columns[2] == ["n1", "a2", "w1", "a1", "d2", "d1", "d3", "i1", "i2"], "and done again")
-        assert(places.lift(of: "n1") == lift, "with no lift for either")
+        assert(liftedAlone("n1", from: prior), "lifted again")
+        assert(places.cues["n1"] == .carried(after: 0) && places.cues["a2"] == .shifting(after: 0, place: 0)
+               && places.cues["d3"] == .shifting(after: 0, place: 5), "carried up past cards that part for it")
+        // The last done card goes idle where it stands: nothing moves, and it
+        // is not lifted.
+        let standing = places
+        frame("d3", .idle, at: 245)
+        draw()
+        assert(places.columns == standing.columns && places.generation == standing.generation
+               && places.lift(of: "d3") == standing.lift(of: "d3"), "idle where it stands")
 
         // A new session joins its project in progress where the store put
-        // it, on top, and the top of the other two. It fades in under them.
+        // it, on top, and the top of the other two. It fades in under them,
+        // and the cards it pushes down are not lifted either.
         let count = places.generation
+        prior = lifts()
         board.insert(card("w3", .planning, in: "web", at: 250), at: 0)
         board.insert(card("z1", .coding, in: "api", at: 251), at: 0)
         board.insert(card("b3", .blocked, at: 252), at: 0)
@@ -636,15 +718,32 @@ extension Lane {
                "new sessions")
         assert(["w3", "z1", "b3"].allSatisfy { places.lift(of: $0) == 0 } && places.generation == count + 1,
                "which are not lifted")
+        assert(prior.allSatisfy { places.lift(of: $0.key) == $0.value } && places.cues["w2"] == .shifting(after: 0),
+               "nor the cards that make room for them")
         // Out of No project when its first folder arrives: in progress it
-        // goes to its project. That is a change of order like any other.
+        // goes to its project, past cards that stayed where they were. That
+        // is a move of its own too.
         board.insert(card("y1", .coding, in: "", at: 260), at: 0)
         draw()
         assert(places.columns[1] == ["z1", "w2", "w3", "y1"], "No project is last")
         board[0].homeProject = "docs"
         let filed = places.generation
+        prior = lifts()
         draw()
         assert(places.columns[1] == ["z1", "y1", "w2", "w3"] && places.generation == filed + 1, "filed under docs")
+        assert(liftedAlone("y1", from: prior) && places.cues["y1"] == .carried(after: 0)
+               && places.cues["w2"] == .shifting(after: 0, place: 0) && places.cues["w3"] == .shifting(after: 0, place: 1),
+               "carried up past cards that part for it")
+        // Filed under a folder that sorts where it already stood, it has not
+        // moved at all.
+        board.insert(card("y2", .coding, in: "", at: 270), at: 0)
+        draw()
+        assert(places.columns[1] == ["z1", "y1", "w2", "w3", "y2"], "No project is last again")
+        let unfiled = places
+        board[0].homeProject = "zz"
+        draw()
+        assert(places.columns == unfiled.columns && places.generation == unfiled.generation
+               && places.lift(of: "y2") == 0, "filed where it stands")
 
         // Every card gone, and the board empty.
         board = []
@@ -672,6 +771,8 @@ extension Lane {
             let without = board.filter { $0.id != left.id }
             let gone = places.resolved(for: without)
             assert(gone.columns == places.columns.map { $0.filter { $0 != left.id } }, "\(left.id) leaves")
+            assert(without.allSatisfy { gone.lift(of: $0.id) == places.lift(of: $0.id) },
+                   "and the cards that close its gap are not lifted")
             let back = gone.resolved(for: board)
             assert(back.columns == places.columns && back.lift(of: left.id) == 0, "\(left.id) is put back")
             assert(back.generation == places.generation + 2, "each a change of order")
@@ -911,6 +1012,23 @@ extension Lane {
         assert(cues["n"] == .arriving && cues["a"] == .shifting(after: 0, place: 0) && cues.closing == 0)
         cues = MoveCues(from: before, to: [["b"], ["c", "d", "e", "f"], ["g", "h"]])
         assert(cues["b"] == .shifting(after: KanbanMotion.gapAfterLeave))
+
+        // A card that moved itself within its column is carried as one that
+        // changes column is. Going down, the cards it passes close up behind
+        // it once it has cleared; going up, they part for it from the top.
+        // The cards above where it lands, and below where it left, stay.
+        cues = MoveCues(from: before, to: [["a", "b"], ["d", "e", "c", "f"], ["g", "h"]], within: ["c"])
+        assert(cues["c"] == .carried(after: 0) && cues.settles == KanbanMotion.landed, "carried down")
+        assert(cues["d"] == .shifting(after: KanbanMotion.clearance) && cues["e"] == cues["d"]
+               && cues["f"] == cues["d"], "the cards it passes close up, and the one below has nowhere to go")
+        cues = MoveCues(from: before, to: [["a", "b"], ["c", "f", "d", "e"], ["g", "h"]], within: ["f"])
+        assert(cues["f"] == .carried(after: 0), "carried up")
+        assert(cues["d"] == .shifting(after: 0, place: 0) && cues["e"] == .shifting(after: 0, place: 1)
+               && cues["c"] == .shifting(after: cues.closing), "the cards it passes part, and the one above stays")
+        // With a card that changes column in the same update, in turn: Needs
+        // you's first.
+        cues = MoveCues(from: before, to: [["d", "a", "b"], ["c", "f", "e"], ["g", "h"]], within: ["f"])
+        assert(cues["d"] == .carried(after: 0) && cues["f"] == .carried(after: KanbanMotion.launchGap), "in turn")
     }
 
     /// Which changes move, and which are drawn at once.
