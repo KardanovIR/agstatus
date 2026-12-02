@@ -367,16 +367,16 @@ one drawn and one for VoiceOver, which count its silent cards.
 rolling reading to land. An update costs the main thread 30 to 48 ms in the
 simulator, several frames at 120 Hz (8.3 ms). Drawn while cards flew, it held
 the screen two or three frames, and the cards in the air stood still and then
-jumped. So while a card is in flight, or a card's reading rolls (until it is
-within a quarter point of its place, 0.30 s), the stream's session and remove
-frames (a message, a change of state, a new card, a removal) wait until it
-lands, at most a second, and are then applied in the order they came, as the
-board can draw them (below): the cards they move set off with the usual
-stagger. The stream turns no card round in mid-air; it lands, and sets off
-again. Its usage, presence and acks are applied at once. They move no card, but
-can still cost a pass of the board mid-flight; the hook posts usage at most
-once every five minutes for each machine, and the limits panel can show a new
-agent's usage about a second before its card comes. A list, a fetch or a
+jumped. So while a card is in flight, or a card's reading rolls (for 0.30 s from
+the change; see [Status changes in place](#status-changes-in-place)), the
+stream's session and remove frames (a message, a change of state, a new card, a
+removal) wait until it lands, at most a second, and are then applied in the
+order they came, as the board can draw them (below): the cards they move set off
+with the usual stagger. The stream turns no card round in mid-air; it lands, and
+sets off again. Its usage, presence and acks are applied at once. They move no
+card, but can still cost a pass of the board mid-flight; the hook posts usage at
+most once every five minutes for each machine, and the limits panel can show a
+new agent's usage about a second before its card comes. A list, a fetch or a
 dismissal does not wait, and has what waits applied first, at once: a dismissal
 made while cards fly can turn one round in mid-air, which the glide allows for.
 
@@ -386,10 +386,14 @@ project and the same session). A card that stays is drawn at once, while the
 cards under a moving one go down only as it clears, so a card that grew by two
 subagent rows (65pt) as another moved covered the card under it for 0.31 to
 0.39 s. So of what waited, the frames of the cards that stay come first, in an
-update of their own that moves nothing and is drawn at once with the cards
-under them, and the frames that move cards come in the next update, 25 to 60 ms
-later in the simulator. Each card's frames stay together and in the order they
-came, so the board ends as it would have. While the two halves are apart,
+update of their own that moves nothing and is drawn at once with the cards under
+them, and the frames that move cards come in the next update, once the board has
+drawn the first, 25 to 85 ms later in the simulator. They are the rest of the
+same update, so they do not wait for a reading the first half set rolling: their
+pass comes as that roll sets off, from rest. Held for it, a card going to Needs
+you set off a third of a second late, and its pass stopped the rolling word
+1 to 2.5pt short of its place. Each card's frames stay together and in the order
+they came, so the board ends as it would have. While the two halves are apart,
 whatever arrives waits behind them.
 
 **A card that leaves as another moves waits for that one to land,** once, and
@@ -447,7 +451,11 @@ never empty. A word is never rotated, scaled or faded. At rest the card draws it
 reading as it always did. While it rolls, the new reading is laid out unseen
 where it will stand, so the card has its new size from the update on, as before,
 and nothing is laid out again when the roll ends. Nothing else on the card
-moves; a new message still changes at once.
+moves; a new message still changes at once. The roll's clock runs on the frames
+it is drawn in, at most 25 ms from one to the next (`ReadingMotion.frameMost`):
+at 60 or 120 frames a second it is the time, and a pass that holds the main
+thread stops the strip where it is, and it goes on from there instead of
+jumping to where the time would have taken it.
 
 When the movement was made, a blur, a symbol replace, a fade, and a fade out
 and in were tried for the word at a tenth of its speed: the blur was illegible
@@ -484,10 +492,16 @@ card's word has the whole line the figures leave, and each reading is laid out
 in it as it is at rest.
 
 **What waits, and what does not.** What the stream says waits for a rolling
-reading as it waits for cards in flight, until the reading is within a quarter
-point of its place, so no update's heavy frame lands mid-roll; what came
-meanwhile is applied together, and the card rolls once more, to its latest
-state. A tap on Focus or Resume asks about flights only.
+reading as it waits for cards in flight, for 0.30 s from the change, so that no
+update's heavy frame lands in the middle of the roll; what came meanwhile is
+applied together, and the card rolls once more, to its latest state. A roll that
+starts with its change is within a quarter point of its place by then; in the
+simulator, where the passes that bring a change start the roll 50 to 70 ms after
+it, it is still a point or two short. The demo's tick waits for a roll too. The
+rest of an update split in two does not (see [Motion](#motion)): in the
+simulator the cards it moves set off 38 to 84 ms after its first half, with no
+frame of either roll held more than 0.08pt but where the simulator dropped one.
+A tap on Focus or Resume asks about flights only.
 
 **When nothing rolls.** A launch, a reconnect, a list that moves a card, a
 rotation, a resize or a change of text size: the reading is drawn, a strip that
@@ -506,21 +520,25 @@ update; the frame probes sit on the strip's own readings and on the mark's layer
 | A roll | first moves 72-126 ms after the update (the update's own pass, 40-60 ms here, comes first); half way at 205-260 ms; within a quarter point at 351-410 ms; past its place by 0.00pt; top speed 100 pt/s (157 at xxxL, where the window is 27.5pt) |
 | Smoothness | the largest change of speed from one frame to the next 19-20% of the top speed (0.33pt a frame), no late frame, no frame held more than 0.08pt |
 | At rest | the strip is gone 435-536 ms after the update; the card draws its own badge |
-| The mark | first lit 189-243 ms, at 0.550 (0.700 under Increase Contrast) at 305-360 ms, gone by 985-1026 ms; one rise, no dips |
+| The mark | first lit 189-243 ms, at 0.550 (0.700 under Increase Contrast) at 305-360 ms, gone by 978-1026 ms; one rise, no dips |
 | A burst, 0, 0.6 and 1.4 s | three clean rolls, one mark |
-| A burst, 0, 150 and 300 ms | the two later changes wait for the first roll and are rolled as one, to the latest; the frame that applies them holds the end of the first roll 0.72pt. With nothing held, the same burst stalls the strip 12pt |
+| A burst, 0, 150 and 300 ms | the two later changes wait for the first roll and are rolled as one, to the latest, added to the strip in the pass that applies them: the strip stops through that pass and goes on, no frame more than 1.3 to 2.1pt short of its pace and none faster than its top. On the time's clock that frame was 0.7 to 9.1pt short (two builds, eight runs). With nothing held, the same burst stalls the strip 4pt |
+| A change added to a rolling strip, with a move | 1.9 to 2.8pt (held, the move in the same release) and 0.7 to 2.9pt (the move as the rest of a split update); 6.2 to 21pt on the time's clock |
+| An update split in two | the cards it moves set off 38 to 84 ms after its first half (85 with fifty cards); in 13 runs no frame of the first half's roll or of theirs was held more than 0.08pt, but one the simulator dropped (1.6pt) |
+| A list in mid-roll | live (it moves no card), it is drawn in the roll: 1.6pt (6.9 on the time's clock) |
 | Carried cards | the strip rolls on its card exactly as in place; the landing mark alone, in full ink |
 | A change held for a landing | rolls as the card lands; the landing mark takes the new ink as it rises, and no second mark comes |
 | Reduce Motion | no strip; the mark at 0.55 at once, gone at 1.97 s |
 | Portrait, and xxxL | the same, on the narrow card's first line |
-| What it costs | against the board before it, three runs each, by instructions in the first 150 ms after the update: a change in place 5% more with 9 and 50 cards and 8% with 16 (10 to 15% for the first in a session, which makes the fonts and views); a message the same (0 to 4%, the noise); a column move 5 to 12% more. Frames while it rolls take 0.2 to 0.55 ms more of the main thread each than the colour's ease alone (1.1 to 2.2 ms) |
+| What it costs | against the board before it, three runs each, by instructions in the first 150 ms after the update: a change in place 5% more with 9 and 50 cards and 8% with 16 (10 to 15% for the first in a session, which makes the fonts and views); a message the same (0 to 4%, the noise); a column move 5 to 12% more. Frames while it rolls take 0.2 to 0.55 ms more of the main thread each than the colour's ease alone (1.1 to 2.2 ms). The strip's going is one pass of 7 to 28 ms, 0.47 to 0.5 s after the update: for a carried card that is in the middle of its flight, which Core Animation draws, and no step was seen in it |
 
 The strip's clock and the mark's are not quite one: the mark starts as the
 update's pass is made, and the roll on the frame after the pass that follows
 it, which in the simulator is 25 to 45 ms later, so there the mark's peak comes
 about 50 ms before the reading is within a quarter point. Starting the mark as
-the pass is committed measured the same. On the iPad a pass takes a few ms.
-Only the iPad itself can say how the roll reads at 120 Hz.
+the pass is committed measured the same. How long a pass takes on the iPad, and
+so how far apart the two clocks are there, and how the roll reads at 120 Hz,
+only the iPad itself can say.
 
 The roll, the window and the mark are in `KanbanReading.swift`, with every
 number at its head (`ReadingMotion`) and DEBUG tables for which changes roll,
@@ -545,13 +563,14 @@ Demo cards change state far more often than real ones: with one In progress
 column, a five-card demo would move a card about every nine seconds. While the
 kanban is showing, at most one card changes column in a tick, and then none for
 two ticks, which is about one move every 17 seconds. A tick there waits, as the
-stream's frames do, for the cards in flight to land and for what waited for
-them to be applied, and one that both moves a card and changes one that stays
-is applied in two updates, the cards that stay first. A frozen demo
-(`AGSTATUS_DEMO_FREEZE`, Debug builds only) does not tick on the kanban at all:
-a tick that changed nothing still drew the board, and every four seconds it
-applied what waited for cards in flight in the middle of their flight.
-Everything else about the demo, and all of it on the phone, is unchanged.
+stream's frames do, for the cards in flight to land, for a reading that rolls,
+and for what waited for them to be applied, and one that both moves a card and
+changes one that stays is applied in two updates, the cards that stay first. A
+frozen demo (`AGSTATUS_DEMO_FREEZE`, Debug builds only) does not tick on the
+kanban at all: a tick that changed nothing still drew the board, and every four
+seconds it applied what waited for cards in flight in the middle of their
+flight. Everything else about the demo, and all of it on the phone, is
+unchanged.
 
 A demo script (`AGSTATUS_DEMO_SCRIPT`, Debug builds only) makes each step to the
 board as it will be once everything that waits is applied, in the order it
@@ -590,9 +609,18 @@ script, so it plays once.
 - How a reading's roll reads at 120 Hz, which only the iPad can show, and
   whether three marks a minute on a five-agent board read as calm. If they
   twinkle, the mark's peak (`ReadingMotion.markPeak`) is the knob, before the
-  roll is touched.
+  roll is touched. A pass that holds the main thread in mid-roll stops the
+  strip for its length (1 to 3pt short of its pace in the simulator); whether
+  such a pause is seen on the iPad, only the iPad can say.
 - On a 13-inch iPad at xL and xxL, a card with no machine that goes from
   planning to coding or testing changes its word at once, and is marked: PLANNING
   is 11.1 to 13.8pt wider than either there, and the gap holds 12 with a point to
   spare. Only the owner can say whether a wider gap, or a rail kept as wide as
   PLANNING on such a card, is worth it.
+- An update split in two can still be drawn as one: the store yields once
+  between the halves, and when its turn comes back before the board's pass, both
+  halves are applied first. In the simulator a debug script's step of several
+  changes did so once in five to ten, on the board before the rolling reading as
+  well, and a release of held frames once in 27. Such an update is drawn
+  as it was before the split. Waiting for the board's next pass instead of a
+  yield would close it.
