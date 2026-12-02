@@ -1133,7 +1133,8 @@ private struct LandingMark: UIViewRepresentable {
     func makeUIView(context: Context) -> MarkView { MarkView(flight: flight) }
 
     func updateUIView(_ view: MarkView, context: Context) {
-        view.mark(flight, in: state, move: context.transaction.cardMove, after: launch)
+        view.mark(flight, in: state, move: context.transaction.cardMove, eases: context.environment.easesColour,
+                  after: launch)
     }
 }
 
@@ -1165,33 +1166,56 @@ private final class MarkView: UIView {
             .cgPath
     }
 
-    fileprivate func mark(_ flight: Double, in state: DisplayStatus, move: CardMove, after launch: TimeInterval) {
+    fileprivate func mark(_ flight: Double, in state: DisplayStatus, move: CardMove, eases: Bool,
+                          after launch: TimeInterval) {
         if state != self.state {
+            let ink = UIColor(Theme.color(for: state)).cgColor
+            // A mark that shows takes its new ink as the card's own edge does,
+            // where that eases. In one frame, the full-ink line switched colour
+            // over an edge that had not.
+            if eases, self.state != nil, let shown = edge.presentation(), shown.opacity > 0 {
+                let change = CABasicAnimation(keyPath: #keyPath(CAShapeLayer.strokeColor))
+                change.fromValue = shown.strokeColor
+                change.toValue = ink
+                change.duration = KanbanMotion.colour
+                // Near the glide the card's edge eases on.
+                change.timingFunction = CAMediaTimingFunction(controlPoints: 0.6, 0, 0.4, 1)
+                edge.add(change, forKey: Self.ink)
+            }
             self.state = state
-            edge.strokeColor = UIColor(Theme.color(for: state)).cgColor
+            edge.strokeColor = ink
         }
         guard flight != self.flight else { return }
         self.flight = flight
         // A card that sets off again loses the mark it wears, or the one it
-        // was going to: it has not landed there after all.
+        // was going to: it has not landed there after all. Its ink goes on
+        // easing.
         let showing = edge.presentation()?.opacity ?? 0
-        edge.removeAllAnimations()
-        if showing > 0 { play([showing, 0], at: [0, 1], for: KanbanMotion.markLoss, after: 0) }
+        edge.removeAnimation(forKey: Self.loss)
+        edge.removeAnimation(forKey: Self.landing)
+        if showing > 0 { play([showing, 0], at: [0, 1], for: KanbanMotion.markLoss, after: 0, as: Self.loss) }
         switch move {
         case .none, .drawn:
             break
         case .marked:
             // At once, and for long enough to be found.
-            play([1, 1, 0], at: [0, 0.9, 1], for: KanbanMotion.markHeld, after: 0)
+            play([1, 1, 0], at: [0, 0.9, 1], for: KanbanMotion.markHeld, after: 0, as: Self.landing)
         case .carried:
             let length = KanbanMotion.markRise + KanbanMotion.markFall
             play([0, 1, 0], at: [0, KanbanMotion.markRise / length, 1], for: length,
-                 after: launch + KanbanMotion.mark)
+                 after: launch + KanbanMotion.mark, as: Self.landing)
         }
     }
 
+    /// The mark's animations: its ink, the mark it loses as it sets off
+    /// again, and the one where it lands.
+    private static let ink = "ink"
+    private static let loss = "loss"
+    private static let landing = "landing"
+
     /// The opacity itself stays at nothing, so there is nothing to put back.
-    private func play(_ values: [Float], at times: [Double], for duration: TimeInterval, after wait: TimeInterval) {
+    private func play(_ values: [Float], at times: [Double], for duration: TimeInterval, after wait: TimeInterval,
+                      as key: String) {
         let animation = CAKeyframeAnimation(keyPath: #keyPath(CALayer.opacity))
         animation.values = values
         animation.keyTimes = times.map { NSNumber(value: $0) }
@@ -1202,7 +1226,7 @@ private final class MarkView: UIView {
         }
         animation.duration = duration
         animation.beginTime = edge.convertTime(CACurrentMediaTime(), from: nil) + wait
-        edge.add(animation, forKey: nil)
+        edge.add(animation, forKey: key)
     }
 }
 
