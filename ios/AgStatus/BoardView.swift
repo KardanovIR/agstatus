@@ -67,6 +67,9 @@ struct BoardView: View {
     @State private var columnPlaces = ColumnPlaces()
     /// Which of the kanban's cards cannot be read without scrolling.
     @State private var sight = CardSight()
+    /// What the reader's window reaches of the kanban's columns, and the room
+    /// kept at their foot for it. Not observed here (`KanbanColumns`).
+    @State private var foot = BoardFoot()
     /// When the kanban's cards are in flight: what a tap on Focus and the
     /// store's held frames ask. Not observed.
     @State private var flights = CardFlights()
@@ -983,12 +986,15 @@ struct BoardView: View {
     /// VoiceOver reads, in the one scroll view.
     private func columns(_ plan: BoardPlan, counts: [LaneCount]) -> some View {
         let slots = plan.places.slots
-        let cards = CardColumns(track: plan.column,
-                                columnGap: BoardArrangement.sectionGap,
-                                cardGap: BoardArrangement.cardGap - Self.cardLead,
-                                lead: Self.cardLead,
-                                sight: sight,
-                                generation: plan.places.generation) {
+        let layout = CardColumns(track: plan.column,
+                                 columnGap: BoardArrangement.sectionGap,
+                                 cardGap: BoardArrangement.cardGap - Self.cardLead,
+                                 lead: Self.cardLead,
+                                 sight: sight,
+                                 generation: plan.places.generation,
+                                 foot: foot,
+                                 isLive: plan.isLive)
+        let cards = KanbanColumns(layout: layout) {
             ForEach(counts, id: \.lane) { count in
                 SpokenHeading(count: count,
                               known: knowsEmpty,
@@ -1025,12 +1031,20 @@ struct BoardView: View {
         let line = plan.laneCard.nameLine(CardLines(typeSize, pixel: displayScale))
         // The window ends above the bar while it shows.
         let band = plan.showsBar && plan.needsYou != nil ? 0 : NeedsYou.barHeight
-        // The board's one observer of where things are: the columns, which
-        // the scroll view moves as one piece (`CardSight`).
+        // The board's one observer of which cards can be read: the columns,
+        // which the scroll view moves as one piece (`CardSight`).
         let seen = moving.onGeometryChange(for: CardSight.Reading.self) { [sight] columns in
             sight.look(at: columns.bounds(of: .scrollView), line: line, band: band)
         } action: { [sight] _ in
             sight.recount()
+        }
+        // And how far the window reaches into them, for the room a board at
+        // its end keeps at their foot, which goes once the reader cannot see
+        // it (`BoardFoot`).
+        .onGeometryChange(for: Bool.self) { [foot] columns in
+            foot.look(at: columns.bounds(of: .scrollView), below: Self.scrollBottom)
+        } action: { [foot] goes in
+            if goes { foot.letGo() }
         }
         return ScrollView {
             seen

@@ -289,12 +289,14 @@ struct MoveCues: Equatable {
     /// When every gap starts to close, and the board's height with it
     /// (`CardColumns.Cache`).
     ///
-    /// One wait for all of them, and no ripple. A board scrolled to its end
-    /// is held there by its height, so that as the tallest column closes up,
-    /// the cards under the gap stay where they are on the screen. A card that
-    /// set off later than the height, even by 25 ms, was carried down the
-    /// screen first and then came back: by 13pt for the second card under a
-    /// gap, and 26 for the third.
+    /// One wait for all of them, and no ripple. A reader who scrolls into the
+    /// board's end while its tallest column closes up is held there by its
+    /// height, so that the cards under the gap stay where they are on the
+    /// screen. A card that set off later than the height, even by 25 ms, was
+    /// carried down the screen first and then came back: by 13pt for the
+    /// second card under a gap, and 26 for the third. A board already at its
+    /// end as the change comes keeps its height instead (`BoardFoot`), and
+    /// the column closes up as one piece.
     private(set) var closing: TimeInterval = 0
 
     /// Until every card in this move is at rest, or too near it to see.
@@ -390,6 +392,16 @@ struct CardColumns: Layout {
     let sight: CardSight
     /// `ColumnPlaces.generation`…
     let generation: Int
+    /// What the reader's window reaches of the columns, and the room kept for
+    /// it at their foot.
+    let foot: BoardFoot
+    /// Whether what this pass changes is live (`MoveGate`): only then is room
+    /// kept. A list, a reconnect or a board re-cut lets it go.
+    let isLive: Bool
+    /// `BoardFoot.releases`, handed in by `KanbanColumns`. Nothing reads it:
+    /// changed, it has the columns laid out once more, which lets the room go
+    /// once the reader has scrolled up past it, or to the top.
+    fileprivate var releases = 0
     /// …and the same number on its way there. It is animated by whatever
     /// moves the cards, so it is short of `generation` exactly while they fly,
     /// and equal to it the rest of the time.
@@ -398,13 +410,15 @@ struct CardColumns: Layout {
     private static let count = Lane.allCases.count
 
     init(track: CGFloat, columnGap: CGFloat, cardGap: CGFloat, lead: CGFloat, sight: CardSight,
-         generation: Int) {
+         generation: Int, foot: BoardFoot, isLive: Bool) {
         self.track = track
         self.columnGap = columnGap
         self.cardGap = cardGap
         self.lead = lead
         self.sight = sight
         self.generation = generation
+        self.foot = foot
+        self.isLive = isLive
         step = Double(generation)
     }
 
@@ -414,16 +428,21 @@ struct CardColumns: Layout {
     }
 
     /// The height to report, easing from what is showing to what is needed
-    /// while cards fly, on the very curve the gaps close on.
+    /// while cards fly, on the very curve the gaps close on, and never less
+    /// than the reader's window needs, while they are at the board's end.
     ///
     /// The cards' positions are animated; a Layout's size is not. When the
     /// tallest column lost a card the content was shorter at once, and a
     /// board scrolled to its end was pulled back by the difference in one
     /// frame: every card jumped 103pt down, and the ones under the gap slid
-    /// back up. Eased together, the cards under the gap do not move on screen
-    /// at all. Nothing else is cached: `MeasuredOnce` already answers a
-    /// card's size without measuring it, and caching sizes here as well
-    /// changed no measurement.
+    /// back up. Eased, it was a slide instead: the other two columns, which
+    /// had no news, went 119pt down the screen. So a change that would pull
+    /// the window keeps the height the window reaches, and only the column
+    /// that lost a card moves: its cards close up, into what is now room at
+    /// the foot (`BoardFoot`). The easing still matters to a reader who
+    /// scrolls into the end while it runs. Nothing else is cached:
+    /// `MeasuredOnce` already answers a card's size without measuring it, and
+    /// caching sizes here as well changed no measurement.
     struct Cache {
         fileprivate var track: CGFloat = -1
         fileprivate var generation = -1
@@ -436,6 +455,9 @@ struct CardColumns: Layout {
         /// Of a move that began in the middle of another: how far past where
         /// it is going its pace would have taken it, which it has to lose.
         fileprivate var excess: CGFloat = 0
+        /// The least it reports: as far as the reader's window reached as the
+        /// last live change began, while that is past where the columns end.
+        fileprivate var floor: CGFloat = 0
     }
 
     func makeCache(subviews: Subviews) -> Cache { Cache() }
@@ -450,6 +472,10 @@ struct CardColumns: Layout {
             cache = Cache(track: track, generation: generation, target: height,
                           from: height, fromStep: step, shown: height)
         } else if height != cache.target || generation != cache.generation {
+            // As much as the reader's window reaches, so that the scroll view
+            // has no reason to pull it back. Only for news: what is drawn at
+            // once moves the cards anyway.
+            cache.floor = isLive ? foot.reach(within: cache.shown) : 0
             // From whatever is showing, at rest or mid-flight. Mid-flight it
             // keeps its pace, as the cards do. Without it, a board scrolled
             // to its end, whose place on the screen is the height's to
@@ -470,6 +496,10 @@ struct CardColumns: Layout {
             cache.target = height
             cache.generation = generation
         }
+        // The room goes once the reader cannot see it: they have scrolled up
+        // past it, or to the top, and the columns can end where their cards
+        // do without the scroll view moving anything.
+        if cache.floor > 0 && foot.leaves(cache.target) { cache.floor = 0 }
         // No span — a message that added a line, or a change drawn at once —
         // is drawn.
         let span = CGFloat(Double(generation) - cache.fromStep)
@@ -478,8 +508,10 @@ struct CardColumns: Layout {
         // way: nothing at either end, as steep as itself at the start, and
         // level at the end.
         let way = cache.target - cache.from
-        cache.shown = cache.from + way * u + cache.excess * u * (1 - u) * (1 - u)
-        cache.pace = span > 0 ? (way + cache.excess * (1 - u) * (1 - 3 * u)) / span : 0
+        let eased = cache.from + way * u + cache.excess * u * (1 - u) * (1 - u)
+        cache.shown = max(eased, cache.floor)
+        cache.pace = span > 0 && eased > cache.floor ? (way + cache.excess * (1 - u) * (1 - 3 * u)) / span : 0
+        foot.keep(room: cache.floor > cache.target, under: cache.target)
         return cache.shown
     }
 
@@ -521,6 +553,109 @@ struct CardColumns: Layout {
             y[column] += height + cardGap
         }
         sight.place(tops, in: track)
+    }
+}
+
+// MARK: - The foot of the board
+
+/// What the reader's window reaches of the kanban's columns, and the room the
+/// columns keep at their foot for it (`CardColumns.eased`).
+///
+/// A scroll view with less to show than it had pulls a reader at its end back
+/// by the difference, and everything on the screen goes with it. So a change
+/// that would do that keeps the columns as tall as the window reaches, and
+/// what they lost is empty room at the foot, out of sight below the window
+/// once the reader scrolls up past it. It goes then, or at the top: the
+/// columns are laid out once more (`releases`), end where their cards do, and
+/// nothing on the screen moves. It goes too with the next change drawn at
+/// once, such as a list or a board re-cut, and with the kanban. A window that
+/// ends above where the columns will end keeps nothing, and the board is as
+/// it always was.
+///
+/// The window is written on every frame of a scroll, and the room on every
+/// pass of the Layout, and neither is observed, so a scroll lays nothing out:
+/// the one thing observed is `releases`, by `KanbanColumns` alone, and it
+/// changes once, as the room can go. Behind a lock, as `CardSight` is:
+/// SwiftUI may call a Layout and an observer's transform off the main thread.
+@Observable
+final class BoardFoot: @unchecked Sendable {
+    /// One more each time the room can go.
+    private(set) var releases = 0
+
+    @ObservationIgnored private let lock = NSLock()
+    /// What the scroll view shows of the columns, in their own coordinates,
+    /// to the foot of their cards: less what it holds under them. Nil until
+    /// it has been looked at.
+    @ObservationIgnored private var window: CGRect?
+    /// Whether the columns keep room at their foot, as of their last pass,
+    /// and how tall their cards are.
+    @ObservationIgnored private var room = false
+    @ObservationIgnored private var needed: CGFloat = 0
+
+    /// How far the window reaches into columns `height` tall, which is what
+    /// they must keep for the scroll view to leave it where it is: nothing
+    /// while it is at their top, where nothing can pull it.
+    func reach(within height: CGFloat) -> CGFloat {
+        lock.withLock {
+            guard let window, window.minY > Self.slack else { return 0 }
+            return min(height, window.maxY)
+        }
+    }
+
+    /// Whether columns `height` tall would move nothing on the screen.
+    func leaves(_ height: CGFloat) -> Bool {
+        lock.withLock { window.map { Self.leaves($0, at: height) } ?? false }
+    }
+
+    /// Whether the scroll view can end columns `height` tall and leave
+    /// `window` where it is: it ends above their foot, or at it, or it is at
+    /// their top, which nothing can pull.
+    private static func leaves(_ window: CGRect, at height: CGFloat) -> Bool {
+        window.maxY <= height + slack || window.minY <= slack
+    }
+
+    /// The Layout's report: whether it keeps room under cards `needed` tall.
+    /// Not a height that is still easing down to theirs: that goes by itself.
+    func keep(room: Bool, under needed: CGFloat) {
+        lock.withLock {
+            self.room = room
+            self.needed = needed
+        }
+    }
+
+    /// What the observer on the columns makes of the scroll view's `window`,
+    /// in the columns' own coordinates, `below` being what the scroll view
+    /// holds under them: whether there is room, and the columns can end where
+    /// their cards do without moving anything (`leaves`).
+    func look(at window: CGRect?, below: CGFloat) -> Bool {
+        lock.withLock {
+            self.window = window.map { CGRect(x: $0.minX, y: $0.minY, width: $0.width,
+                                              height: max(0, $0.height - below)) }
+            guard let window = self.window, room else { return false }
+            return Self.leaves(window, at: needed)
+        }
+    }
+
+    /// The room can go: the columns are laid out once more. Main thread only.
+    func letGo() { releases += 1 }
+
+    /// What layout rounding to the pixel can leave.
+    private static let slack: CGFloat = 0.5
+}
+
+/// `CardColumns` over the board's cards, laid out once more as the room at
+/// their foot can go (`BoardFoot`). A view of its own so that it alone
+/// observes that: a scroll that lets the room go lays out the columns and
+/// runs nothing else, where the board's body would have taken a frame and
+/// more in the middle of the scroll.
+struct KanbanColumns<Content: View>: View {
+    let layout: CardColumns
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        var layout = layout
+        layout.releases = layout.foot.releases
+        return layout { content }
     }
 }
 
@@ -1329,25 +1464,87 @@ final class CardSight: @unchecked Sendable {
 #if DEBUG
 extension CardColumns {
     /// The height the columns report through moves (`Cache`), run with the
-    /// kanban's other tables (`Lane.verify`): a change that cuts another
-    /// short. A capture shows one timing; these are about every step.
+    /// kanban's other tables (`Lane.verify`): what a board at its end keeps,
+    /// when it lets that go, and a change that cuts another short. A capture
+    /// shows one scroll position; these are about every one.
     static func verify() {
+        var foot = BoardFoot()
         var cache = Cache()
         let sight = CardSight()
         // One pass of the Layout over cards `height` tall, `step` of the way
         // to `generation`; there, unless it says.
-        func pass(_ height: CGFloat, generation: Int, step: Double? = nil) -> CGFloat {
-            var columns = CardColumns(track: 371.3, columnGap: 24, cardGap: 4, lead: 8, sight: sight,
-                                      generation: generation)
+        func pass(_ height: CGFloat, generation: Int, step: Double? = nil, isLive: Bool = true,
+                  track: CGFloat = 371.3) -> CGFloat {
+            var columns = CardColumns(track: track, columnGap: 24, cardGap: 4, lead: 8, sight: sight,
+                                      generation: generation, foot: foot, isLive: isLive)
             if let step { columns.animatableData = step }
             return columns.eased(height, &cache)
         }
         // A board as it is first drawn, with cards `height` tall.
         func board(_ height: CGFloat) {
+            foot = BoardFoot()
             cache = Cache()
             _ = pass(height, generation: 0)
         }
+        // The passes of a move to `generation` from the one before, at each
+        // of these steps of the way: it starts where that one ended.
         let steps = Array(stride(from: 0.0, through: 1, by: 0.125))
+        func move(_ height: CGFloat, to generation: Int) -> [CGFloat] {
+            steps.map { pass(height, generation: generation, step: Double(generation - 1) + $0) }
+        }
+        // The window scrolled `offset` down the columns with `tall` of them
+        // in view, and the scroll view's 18pt under them, as the observer
+        // sees it: whether it lets the room go.
+        @discardableResult
+        func look(_ offset: CGFloat, _ tall: CGFloat = 700) -> Bool {
+            foot.look(at: CGRect(x: 0, y: offset, width: 1162, height: tall + 18), below: 18)
+        }
+
+        // At its end, the tallest column loses a card: nothing pulls the
+        // window, at any step. The room goes once the reader has scrolled up
+        // past it, and not before.
+        board(1000)
+        look(300)
+        assert(move(889, to: 1).allSatisfy { $0 == 1000 }, "at its end it holds")
+        assert(!look(300) && !look(250) && pass(889, generation: 1) == 1000, "the room is kept while in view")
+        assert(look(189) && pass(889, generation: 1) == 889, "scrolled up past it, it goes")
+        assert(!look(189), "and is gone")
+        // Turned, or resized, the board is cut again, and keeps nothing.
+        board(1000)
+        look(300)
+        _ = move(889, to: 1)
+        assert(pass(889, generation: 1, track: 251.3) == 889, "re-cut")
+        // A change drawn at once, a list's, keeps nothing either.
+        board(1000)
+        look(300)
+        assert(pass(889, generation: 1, isLive: false) == 889, "a list")
+        // A window 50pt from the end keeps 50, and nothing needs more.
+        board(1000)
+        look(100, 850)
+        assert(move(889, to: 1).allSatisfy { $0 >= 950 } && pass(889, generation: 1) == 950, "near the end")
+        assert(!look(61, 850) && look(39, 850) && pass(889, generation: 1) == 889, "until it is out of sight")
+        // Scrolled a little, over columns that end inside the window: the
+        // room goes at the top.
+        board(800)
+        look(100)
+        assert(move(650, to: 1).last == 800, "kept")
+        assert(!look(50) && look(0) && pass(650, generation: 1) == 650, "and gone at the top")
+
+        // A window that ends above where the columns will end keeps nothing:
+        // the height eases as it always did, and nothing on the screen moves.
+        board(1000)
+        look(100)
+        let away = move(889, to: 1)
+        assert(abs(away[4] - 944.5) < 0.01 && away.last == 889 && !look(100), "away from the end")
+        // Nor does one at the top, which nothing can pull.
+        board(1000)
+        look(0)
+        assert(move(889, to: 1).last == 889, "at the top")
+        // Nor does growth, at the end or not.
+        board(1000)
+        look(300)
+        let grown = move(1111, to: 1)
+        assert(abs(grown[4] - 1055.5) < 0.01 && grown.last == 1111, "growth")
 
         // A change held for a landing comes in the last moments of the move
         // before. It takes the height straight on: none of the old move's
@@ -1356,6 +1553,7 @@ extension CardColumns {
         // took it back up.
         for (again, label) in [(CGFloat(889), "the same height"), (1000, "back up")] {
             board(1000)
+            look(0)
             for step in steps { _ = pass(889, generation: 1, step: step * 0.999_999_988) }
             let path = stride(from: 0.999_999_988, through: 2, by: 0.01).map { pass(again, generation: 2, step: $0) }
             assert(path.allSatisfy { $0 >= 889 - 0.01 && $0 <= again + 0.01 }, "held for a landing: \(label)")
@@ -1364,6 +1562,7 @@ extension CardColumns {
         // A change in the middle of a move keeps the move's pace: turned back
         // at 0.4 of the way, the height goes on down a little first.
         board(1000)
+        look(0)
         _ = pass(889, generation: 1, step: 0)
         _ = pass(889, generation: 1, step: 0.4)
         let turned = pass(1000, generation: 2, step: 0.4)
