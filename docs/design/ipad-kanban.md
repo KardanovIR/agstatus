@@ -177,7 +177,8 @@ the kanban's two forms. Its default, `.none`, is today's card everywhere else.
 **Wide**, where a column is at least `minColumn` (340pt at the default text size,
 scaled). Padding 12 at the sides and 8 top and bottom.
 1. Text, 12pt, then a rail; both top-aligned, at least 50.5pt tall.
-   - Text: name (title3 semibold, two lines at most), 4, message (subheadline).
+   - Text: name (title3 semibold, three lines at most: a name takes the third
+     only where two beside the rail would cut it), 4, message (subheadline).
    - Rail: the state's glyph and word, 5, then Focus, drawn 32pt tall with a
      44pt touch area.
 2. Subagents, if any: 8, a rule in the card's edge colour, 2, then the rows and
@@ -214,8 +215,33 @@ In both:
 - History, the long-press menu, what Focus and Resume do and their outcomes,
   accessibility actions and Voice Control names are unchanged.
 
-At the default size a wide card with a name of one line is 87pt tall and one
-with two lines 107.5; a narrow card is 98 and 123. A blocked card's question
+**A wide card's name has three lines.** Beside the rail a name has about two
+thirds of the width a narrow card gives it: 241pt against 347 on an 11-inch
+iPad in landscape. With two lines in both forms, a name the wide form cut was
+whole one text size up, where the cards turn narrow, so a reader who raised
+their text saw more of it. "Investigate why the SSE stream drops after the iPad
+wakes" was cut at S, M and L on an 11-inch in landscape and whole at xL; cut at
+xS and S on a 13-inch in portrait and whole at M; cut at xL and xxL on a 13-inch
+in landscape and whole at xxxL. Three lines beside the rail hold more than two
+across at the next size up wherever an 11- or 13-inch iPad's full screen makes
+a card wide (3 x 241pt of 20pt type against 2 x 347pt of 22pt on the 11-inch),
+and only a name that two lines would cut takes the third, so no other card
+grows (`LaneCard.nameLines`, checked by `Lane.verifyNames`). Over every
+standard text size on both iPads, in both orientations, on the three demo
+boards (1,575 cards), a name cut at one size and whole at a larger one came 48
+times before and never after, and one whole on a narrower board and cut on a
+wider one 8 times before and never after; the 20 cards that changed grew by one
+line of name, 22pt at xS to 30 at xxL.
+
+Weighed and not taken: the rail beside the name's first line only, with the
+second running under it (the rail is 50.5pt tall and two lines of name 48, so
+both lines stand beside it at every size, and SwiftUI's Text cannot flow round
+it); and a wide card only where its name has as much room beside the rail as
+across at the next size up (it turns the 11-inch narrow at the default size,
+every card on it 11pt taller).
+
+At the default size a wide card with a name of one line is 87pt tall, two lines
+107.5 and three 132.5; a narrow card is 98 and 123. A blocked card's question
 and a card's subagents add to that, and from xS to M narrow Focus's 44pt adds
 1.5 to 4pt.
 
@@ -246,7 +272,17 @@ one), neighbours that make room for it, and one mark where it lands.
 - **Lift:** the card grows to 1.03 from its top edge, which rises 6.5pt, and
   casts two black shadows: a tight one that draws its edge over a card of its own
   colour, and a soft one that says how high it is. So it clearly passes over the
-  others.
+  others. A card going to Needs you has a head start: in the frame its update is
+  drawn in it is already 30% up (1.95pt higher, 0.9% larger, each shadow at
+  30%), and the rest of its rise comes at its fastest at once, 1 − (1 − u)³ over
+  the same 0.2 s, level at the top. It is set down as any other card is. A
+  blocked card's question is never cut, so the card can come a line taller (two
+  on portrait's narrow cards) over the card below it. Lifted from nothing, it
+  lay on that card's edge for some 60 ms before its shadow showed, and read as a
+  bump. With the head start the card below is in its shadow from the update's
+  own frame; measured in landscape, the overlap is 1.5pt and level by about 45
+  ms, where it was 2.5pt with no shadow for four frames and level only at 145
+  ms. Every other card's lift starts from nothing.
 - **Travel:** a glide that starts from rest and never overshoots, its speed
   going as u²(1 − u)⁴ over 0.8 s. The curve is 24.4% of the way at 200 ms and
   half way at 291 ms. The simulator starts the animation's clock about 50 ms
@@ -261,8 +297,21 @@ one), neighbours that make room for it, and one mark where it lands.
 - **Room:** the column it joins parts ahead of it, from the top, each card a few
   milliseconds after the one above, so a gap narrows by 4.5pt at most (capped at
   150 ms). The one it leaves closes up together once the card has cleared, 0.12 s
-  after the last card to set off, with the board's height, so a board scrolled
-  to its end holds still.
+  after the last card to set off, and the board's height eases with it.
+- **A board at its end:** a reader scrolled to the foot of the board sees it
+  hold still. When its tallest column lost a card, the scroll view followed the
+  shorter board, eased or not, and the other two columns, which had no news,
+  slid 119.5pt down the screen in the measured case. So a live change that
+  would pull the reader's window keeps the columns as tall as the window
+  reaches: only the column that lost a card moves, its cards closing up into
+  empty room at the foot. The room goes, with nothing on the screen moving,
+  once the reader scrolls up past it or to the top; with the next change drawn
+  at once (a list, a reconnect, a board turned, resized or set in another text
+  size), which moves the board by the room in one frame, as such changes always
+  drew; or with the kanban. A window that ends above where the columns will end
+  keeps nothing, and that board moves as it always did. A scroll lays out
+  nothing: no pass of the columns' Layout was measured in a 2 s drag, and
+  letting the room go lays them out once.
 - **Within a column:** a card that moves itself past cards that stay where they
   are (see [Order](#order)) is carried as one that changes column is: lifted
   above every other card, glided on the same curve and set down with its mark.
@@ -276,13 +325,23 @@ one), neighbours that make room for it, and one mark where it lands.
 - **Set down:** the lift eases out as the card lands. Then, 0.74 s after it set
   off, the card's edge stands at its state's full ink within 0.1 s and eases back
   over 0.8 s, once. Core Animation draws it, so nothing runs in the app meanwhile.
-- **Headings:** a count that changes rolls to its new value over 0.35 s.
+  If the card's state changes while the mark shows, the mark takes the new
+  state's ink over the same 0.4 s as the card's own edge; it switched in one
+  frame. Under Reduce Motion, where the card's colours change at once, so does
+  the mark's.
+- **Headings:** a count rolls to its new value over 0.35 s when cards come, go
+  or go idle. A card that goes silent on the clock, or speaks again, changes In
+  progress's count in place, as the "· 1 no update" beside it does and as the
+  card itself goes stale: nothing on the board moves for news from no one.
 - **Phases:** a change in place (planning to coding) eases the colour and changes
   the word. The card stays where it is.
 - **Coming and going:** a new card fades in under the cards that part for it,
   from a little smaller and higher. One that leaves fades in 0.12 s, and its gap
-  starts to close at 0.25 s; when a card is carried in the same update, 0.12 s
-  after the last one sets off.
+  starts to close at 0.25 s. If the update also carries a card, the one that
+  leaves waits for it to land and then goes the same way (see below). Only a
+  card that cannot wait (a dismissal, a list or a fetch) or has already waited
+  once has its gap close with the carried cards, 0.12 s after the last one sets
+  off.
 
 **Only what is live, and in front of the reader, moves.** A launch, a reconnect,
 a pull to refresh, a card put back, a rotation, a resize or a change of text size
@@ -291,7 +350,9 @@ first (four steps at most).
 
 **Reduce Motion:** no travel, lift, arc or ripple. The card is in its new place at
 once, whether it changed column or moved within one, and the mark on its edge,
-colour only, stays for three seconds.
+colour only, stays for three seconds. A board scrolled to its end holds still
+here too: the column that lost a card closes up in one frame, into room at the
+foot.
 
 **Nothing at rest costs anything** but clocks of 30 seconds: no display links,
 repeating animations or shadows on a card that is not moving. Every card keeps
@@ -304,14 +365,39 @@ costs the main thread 30 to 48 ms in the simulator, several frames at 120 Hz
 the cards in the air stood still and then jumped. So while a card is in flight,
 the stream's session and remove frames (a message, a change of state, a new
 card, a removal) wait until it lands, at most a second, and are then applied in
-the order they came: the cards they move set off with the usual stagger. The
-stream turns no card round in mid-air; it lands, and sets off again. Its usage,
-presence and acks are applied at once. They move no card, but can still cost a
-pass of the board mid-flight; the hook posts usage at most once every five
-minutes for each machine, and the limits panel can show a new agent's usage
-about a second before its card comes. A list, a fetch or a dismissal does not
-wait, and has what waits applied first, at once: a dismissal made while cards
-fly can turn one round in mid-air, which the glide allows for.
+the order they came, as the board can draw them (below): the cards they move
+set off with the usual stagger. The stream turns no card round in mid-air; it
+lands, and sets off again. Its usage, presence and acks are applied at once.
+They move no card, but can still cost a pass of the board mid-flight; the hook
+posts usage at most once every five minutes for each machine, and the limits
+panel can show a new agent's usage about a second before its card comes. A
+list, a fetch or a dismissal does not wait, and has what waits applied first,
+at once: a dismissal made while cards fly can turn one round in mid-air, which
+the glide allows for.
+
+**One update never both moves a card and changes one that stays where it is**
+(the same column, the same side of the line between done and idle, the same
+project and the same session). A card that stays is drawn at once, while the
+cards under a moving one go down only as it clears, so a card that grew by two
+subagent rows (65pt) as another moved covered the card under it for 0.31 to
+0.39 s. So of what waited, the frames of the cards that stay come first, in an
+update of their own that moves nothing and is drawn at once with the cards
+under them, and the frames that move cards come in the next update, 25 to 60 ms
+later in the simulator. Each card's frames stay together and in the order they
+came, so the board ends as it would have. While the two halves are apart,
+whatever arrives waits behind them.
+
+**A card that leaves as another moves waits for that one to land,** once, and
+then fades and closes its gap as a removal alone does. A removal costs two
+passes of the main thread some 170 to 270 ms after its update, as the board
+lets go of the card's views and then counts its cards again: 11 to 21 ms each
+in the simulator. In an update that also set a card off they came in the
+middle of its flight: it stood still for a frame and then jumped, 42pt in one
+frame in 2 of 6 runs. Now they come after the landing, and no jump was seen in
+9 runs. The move is the news, and is not held back for a card that has gone.
+Such a card can wait a second of its own from the move, and the closing of its
+gap is a flight too, so after a move with a removal a tap on Focus or Resume
+does nothing for about 1.5 s.
 
 **A tap on Focus or Resume while cards are moving does nothing,** because the
 wrong window would come forward. It asks at the moment of the tap, so nothing
@@ -323,8 +409,12 @@ The movement itself is in `KanbanMotion.swift`, with every number at its head
   the card's contents, and only in an update that moves cards.
 - z-order is the order cards arrived in, taken only when a card is carried, to
   another column or within its own, and never lowered.
-- The Layout eases its own height on the same curve. Otherwise a board scrolled
-  to its end jumps by a card when its tallest column loses one.
+- The Layout eases its own height on the same curve. A change that cuts a move
+  short keeps its pace, but goes no further that way than that pace takes it in
+  the steps the old move had left: a change held for a landing comes in the last
+  moments of the move before, and counted in full it swung the height 9 to 19pt
+  the wrong way. A board scrolled to its end keeps its height as room at its
+  foot (`BoardFoot`), which goes once the reader cannot see it.
 
 ## VoiceOver
 
@@ -342,14 +432,23 @@ Needs you heading also says what is blocked, and offers "Show next blocked".
 Demo cards change state far more often than real ones: with one In progress
 column, a five-card demo would move a card about every nine seconds. While the
 kanban is showing, at most one card changes column in a tick, and then none for
-two ticks, which is about one move every 17 seconds. Everything else about the
-demo, and all of it on the phone, is unchanged.
+two ticks, which is about one move every 17 seconds. A tick there waits, as the
+stream's frames do, for the cards in flight to land and for what waited for
+them to be applied, and one that both moves a card and changes one that stays
+is applied in two updates, the cards that stay first. A frozen demo
+(`AGSTATUS_DEMO_FREEZE`, Debug builds only) does not tick on the kanban at all:
+a tick that changed nothing still drew the board, and every four seconds it
+applied what waited for cards in flight in the middle of their flight.
+Everything else about the demo, and all of it on the phone, is unchanged.
 
 A demo script (`AGSTATUS_DEMO_SCRIPT`, Debug builds only) makes each step to the
 board as it will be once everything that waits is applied, in the order it
 came, as the store applies it: a step can change a card whose arrival still
 waits for a flight, and a list step keeps a card that waits to come and leaves
-out one that waits to go. Stopping the demo, or starting it again, cancels the
+out one that waits to go. On the kanban a step's changes come together and are
+applied as the stream's waiting frames are: at once if no card is in flight,
+otherwise when it lands, and in two updates where they both move a card and
+change one that stays. Stopping the demo, or starting it again, cancels the
 script, so it plays once.
 
 ## Open
@@ -364,3 +463,15 @@ script, so it plays once.
   [One scroll](#one-scroll)): place only the cards that move on each frame, or
   lay out lazily the ones far out of view.
 - Whether the project sections that 1.7.0 added are missed here.
+- Where a column is only a little wider than `minColumn` (Split View, Stage
+  Manager, or a smaller iPad's screen: columns of about 289 to 370pt at xS to
+  L), three lines of name beside the rail lose more at their breaks than two
+  across, and a name of 50 characters or more can show up to 7 characters fewer
+  than at the next size up, and up to 8 fewer than a narrow card a point
+  narrower (a TextKit model of 76 names at every column from 190 to 440pt).
+  Four lines would close it, at a fourth line on names over about 60
+  characters. No demo name shows it on an 11- or 13-inch iPad's full screen.
+- Two stream frames handled in one turn of the main thread (one network read,
+  nothing in flight) are still one update, so a move and a card growing, or a
+  move and a removal, can still share one. It takes two posts within about a
+  millisecond, and has not been seen.
