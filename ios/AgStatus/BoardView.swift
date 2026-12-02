@@ -420,6 +420,15 @@ struct BoardView: View {
         .onChange(of: plan.arrangement == .kanban, initial: true) { _, isKanban in
             store.kanbanShows(isKanban ? flights : nil)
         }
+        // When the kanban's columns go, for another arrangement, no cards or
+        // a board that is gone, what comes back is looked at afresh, and
+        // until then the bar waits (`BoardPlan.barStage`). Not when a screen
+        // is pushed over them, which leaves them as they were: forgotten
+        // then, they came back with no edge notes on their headings until a
+        // scroll or a move had them counted again.
+        .onChange(of: plan.arrangement == .kanban && !plan.idle && store.connection != .boardGone) { _, shows in
+            if !shows { sight.forget() }
+        }
     }
 
     /// The board as VoiceOver meets it: one container, its parts in the
@@ -1027,9 +1036,6 @@ struct BoardView: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .settles(on: plan.shape)
         }
-        // Another arrangement, or no cards: what comes back is looked at
-        // afresh, and until then the bar waits (`BoardPlan.barStage`).
-        .onDisappear { sight.forget() }
     }
 
     /// Whether an empty column means anything: on a live stream, or in the
