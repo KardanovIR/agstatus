@@ -45,7 +45,7 @@ private struct AgentMark: View {
 ///
 /// Two steps up from the caption2 the limit blocks used to be titled in: it
 /// was the label on a box of bars, and it is the title of a head.
-private struct AgentIdentity: View {
+struct AgentIdentity: View {
     let source: String
 
     var body: some View {
@@ -153,7 +153,7 @@ struct AgentHead: View {
                 // Not a heading any more: the headings are the projects, which
                 // is what the rotor walks. The heads stand together in the
                 // "Plan limits" container instead (`HeadRows`).
-                .accessibilityLabel(summary)
+                .accessibilityLabel(group.summary)
                 .accessibilityHint("Shows 30 days of usage")
                 // Drawn underneath its meters, and read before them: who,
                 // then how much of each limit is gone.
@@ -164,15 +164,6 @@ struct AgentHead: View {
             }
             // Read as one agent: the head, then its limits.
             .accessibilityElement(children: .contain)
-    }
-
-    /// "Claude, 5 sessions": what the head says.
-    private var summary: String {
-        group.sessions > 0 ? "\(group.name), \(sessionCount)" : group.name
-    }
-
-    private var sessionCount: String {
-        "\(group.sessions) session\(group.sessions == 1 ? "" : "s")"
     }
 
     // MARK: Forms
@@ -251,7 +242,7 @@ struct AgentHead: View {
     private var identityWidth: CGFloat { HeadForm.stripIdentity * scale }
 
     private var count: some View {
-        Text(sessionCount)
+        Text(group.sessionCount)
             .font(.caption)
             .monospacedDigit()
             .foregroundStyle(Theme.textTertiary)
@@ -332,6 +323,19 @@ struct AgentHead: View {
                 }
             }
         }
+    }
+}
+
+/// An agent's words, which its head and its row in the kanban's limits panel
+/// both say.
+extension AgentSummary {
+    /// "Claude, 5 sessions".
+    var summary: String {
+        sessions > 0 ? "\(name), \(sessionCount)" : name
+    }
+
+    var sessionCount: String {
+        "\(sessions) session\(sessions == 1 ? "" : "s")"
     }
 }
 
@@ -475,7 +479,7 @@ struct ProjectLabel: View, Equatable {
 /// One plan-limit window: its label, how much of it is gone, and when it
 /// resets. A percentage of a quota nobody has told us — never a token count,
 /// and nothing here converts one into the other.
-private struct LimitMeter: View {
+struct LimitMeter: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let sourceName: String
     let window: UsageWindow
