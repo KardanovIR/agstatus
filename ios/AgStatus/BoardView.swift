@@ -115,8 +115,12 @@ struct BoardView: View {
 
     /// At an accessibility size a phone's heads lead the list and scroll
     /// away rather than staying pinned (`BoardArrangement.headsScroll`), and
-    /// an iPad is no kanban (`BoardArrangement.resolve`).
+    /// an iPad is no kanban (`BoardArrangement.resolve`). On the kanban, how
+    /// tall a card's lines are drawn (`CardLines`).
     @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// What a line of a kanban card's text is rounded to (`CardLines`).
+    @Environment(\.displayScale) private var displayScale
 
     /// Compact on a phone held sideways, and only there: it keeps the list,
     /// with nothing pinned above it. The one size class the board reads, and
@@ -997,7 +1001,7 @@ struct BoardView: View {
             // count for nothing without one.
             .accessibilityElement(children: .contain)
             .movesCards(when: plan.places.generation, moves: plan.moves, flights: flights)
-        let line = plan.laneCard.nameLine(scale: plan.scale)
+        let line = plan.laneCard.nameLine(CardLines(typeSize, pixel: displayScale))
         // The window ends above the bar while it shows.
         let band = plan.showsBar && plan.needsYou != nil ? 0 : NeedsYou.barHeight
         // The board's one observer of where things are: the columns, which

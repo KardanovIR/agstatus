@@ -13,6 +13,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 // MARK: - Columns
 
@@ -92,15 +93,43 @@ enum LaneCard: Equatable, Sendable {
         column >= minColumn ? .wide : .narrow
     }
 
-    /// The first line of the card's name, down from the card's top edge, at
-    /// `scale` times the default text size: what has to be in view for the
-    /// card to be read (`HiddenCards`). A wide card opens with it, under its
-    /// 8pt of padding; a narrow one has 7pt, its state line and 4pt first.
-    /// A line of title3 is 25pt and one of caption 15. The lines grow with
-    /// the text, and the spacing does not.
-    func nameLine(scale: CGFloat) -> Span {
-        let top = self == .narrow ? 7 + 15 * scale + 4 : 8
-        return Span(top: top, bottom: top + 25 * scale)
+    /// The first line of the card's name, down from the card's top edge:
+    /// what has to be in view for the card to be read (`HiddenCards`). A
+    /// wide card opens with it, under its 8pt of padding; a narrow one has
+    /// 7pt, its state line and 4pt first (`SessionCardView.narrowFace`). The
+    /// lines grow with the text, and the spacing does not.
+    func nameLine(_ lines: CardLines) -> Span {
+        let top = self == .narrow ? 7 + lines.state + 4 : 8
+        return Span(top: top, bottom: top + lines.name)
+    }
+}
+
+/// How tall a kanban card draws a line of its name, and how tall a narrow
+/// card draws the line it opens with, its state's: one line of title3, and
+/// one of caption, which is the taller of that line's two sizes of text.
+///
+/// From the fonts and not from the board's text scale, which is title3's:
+/// caption grows faster, by half again at the largest standard size, where a
+/// line of it is nearly 3pt taller than title3's growth would make it. Each
+/// is rounded up to whole pixels, as layout rounds a line of text.
+struct CardLines: Equatable {
+    let name: CGFloat
+    let state: CGFloat
+
+    init(name: CGFloat, state: CGFloat) {
+        self.name = name
+        self.state = state
+    }
+
+    /// At the reader's text size, on a screen of `pixel` pixels a point.
+    init(_ size: DynamicTypeSize, pixel: CGFloat) {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+        let pixel = max(1, pixel)
+        func line(_ style: UIFont.TextStyle) -> CGFloat {
+            let height = UIFont.preferredFont(forTextStyle: style, compatibleWith: traits).lineHeight
+            return (height * pixel).rounded(.up) / pixel
+        }
+        self.init(name: line(.title3), state: line(.caption1))
     }
 }
 
@@ -443,10 +472,17 @@ extension Lane {
         assert(LaneCard.resolve(column: 340, minColumn: 340) == .wide
                && LaneCard.resolve(column: 339.9, minColumn: 340) == .narrow, "the line itself")
 
-        // The line that has to be in view: the name's first.
-        assert(LaneCard.wide.nameLine(scale: 1) == Span(top: 8, bottom: 33), "under a wide card's padding")
-        assert(LaneCard.narrow.nameLine(scale: 1) == Span(top: 26, bottom: 51), "under a narrow card's state line")
-        assert(LaneCard.narrow.nameLine(scale: 1.3).bottom > 51, "and it grows with the text")
+        // The line that has to be in view: the name's first, where the card
+        // draws it. Measured on the card in the simulator, at 2 pixels a
+        // point, a line of name is 24pt at the default size and a narrow
+        // card's state line 14.5, which is what the fonts give; at the
+        // largest standard size, 31.5 and 21.5.
+        let lines = CardLines(name: 24, state: 14.5)
+        assert(LaneCard.wide.nameLine(lines) == Span(top: 8, bottom: 32), "under a wide card's padding")
+        assert(LaneCard.narrow.nameLine(lines) == Span(top: 25.5, bottom: 49.5), "under a narrow card's state line")
+        let standard = CardLines(.large, pixel: 2), largest = CardLines(.xxxLarge, pixel: 2)
+        assert(largest.name > standard.name, "and it grows with the text")
+        assert(largest.state / standard.state > largest.name / standard.name, "the state line faster than the name")
     }
 
     /// Which column a card is in: by what it wears, every reading once.
@@ -791,16 +827,16 @@ extension Lane {
     /// Which cards cannot be read, and that the bar cannot change whether it
     /// is needed.
     private static func verifyHidden() {
-        let line = LaneCard.wide.nameLine(scale: 1)
+        let line = LaneCard.wide.nameLine(CardLines(name: 24, state: 14.5))
         func edges(_ top: CGFloat, window: Span) -> HiddenCards.Edges {
             HiddenCards(tops: [[], [top], []], line: line, window: window, band: 44).columns[1]
         }
         let above = HiddenCards.Edges(above: 1, below: 0), below = HiddenCards.Edges(above: 0, below: 1)
-        // The whole first line of the name: from 8 to 33 in a wide card.
+        // The whole first line of the name: from 8 to 32 in a wide card.
         let window = Span(top: 100, bottom: 700)
         assert(edges(92, window: window).isEmpty && edges(91, window: window) == above, "cut by the rule")
-        assert(edges(667, window: window).isEmpty && edges(668, window: window) == below, "cut by the fold")
-        assert(edges(91.6, window: window).isEmpty && edges(667.4, window: window).isEmpty, "but for rounding")
+        assert(edges(668, window: window).isEmpty && edges(669, window: window) == below, "cut by the fold")
+        assert(edges(91.6, window: window).isEmpty && edges(668.4, window: window).isEmpty, "but for rounding")
         assert(edges(-500, window: window) == above && edges(9_000, window: window) == below, "out of sight")
         // A jump leaves a card 8pt down, where it can be read.
         assert(edges(108, window: window).isEmpty, "where a jump leaves it")
@@ -824,7 +860,8 @@ extension Lane {
         // with the bar there and the window ending above it.
         let bar = NeedsYou.barHeight
         for form in [LaneCard.wide, .narrow] {
-            let line = form.nameLine(scale: 1.1)
+            // One size up, as the card draws it.
+            let line = form.nameLine(CardLines(name: 26.5, state: 17))
             let tops: [[CGFloat]] = [[8, 119.25, 230.5, 341.75, 453, 564.5, 676, 787.5], [], []]
             for offset in stride(from: CGFloat(0), through: 900, by: 0.5) {
                 let away = HiddenCards(tops: tops, line: line, window: Span(top: offset, bottom: offset + 553.5),
