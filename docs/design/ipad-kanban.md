@@ -209,25 +209,36 @@ down.** Weighty, continuous and exact. It never wobbles, snaps, flashes or pops.
 One hero per change (the card that changed column), neighbours that make room
 for it, and one mark where it lands.
 
-- **Lift:** the card grows to about 1.03 and casts a soft black shadow, so it
-  clearly passes over the others.
-- **Travel:** a spring that does not overshoot, with a soft start (less than half
-  the distance in the first 200 ms), on a slight upward arc.
+- **Lift:** the card grows to 1.03 from its top edge, which rises 6.5pt, and
+  casts two black shadows: a tight one that draws its edge over a card of its own
+  colour, and a soft one that says how high it is. So it clearly passes over the
+  others.
+- **Travel:** a glide that starts from rest and never overshoots, its speed
+  going as u²(1 − u)⁴ over 0.8 s: about a tenth of the way at 200 ms, half way at
+  about 340 ms, within half a point of its place by about 0.75 s. The update's
+  slow first frame costs it less than a point.
 - **Colour:** the card's surface and edge ease from the old state's to the new
-  one's. The state's glyph and word change as one. Text is never cross-faded:
-  old and new words are never drawn over each other.
-- **Room:** the column it joins parts ahead of it, and the one it leaves closes up
-  after it has cleared, each as a slight ripple, capped at 150 ms.
-- **Set down:** the lift eases out as the card settles. Then the card's edge
-  stands at its state's full ink and eases back, once.
-- **Headings:** a count that changes rolls to its new value.
+  one's over 0.4 s. The state's glyph and word change as one, at once. Text is
+  never cross-faded: old and new words are never drawn over each other.
+- **Room:** the column it joins parts ahead of it, from the top, each card a few
+  milliseconds after the one above, so a gap narrows by 4.5pt at most (capped at
+  150 ms). The one it leaves closes up together once the card has cleared, 0.12 s
+  after it set off, with the board's height, so a board scrolled to its end holds
+  still.
+- **Set down:** the lift eases out as the card lands. Then, 0.74 s after it set
+  off, the card's edge stands at its state's full ink within 0.1 s and eases back
+  over 0.8 s, once. Core Animation draws it, so nothing runs in the app meanwhile.
+- **Headings:** a count that changes rolls to its new value over 0.35 s.
 - **Phases:** a change in place (planning to coding) eases the colour and changes
   the word. The card stays where it is.
+- **Coming and going:** a new card fades in under the cards that part for it,
+  from a little smaller and higher. One that leaves fades in 0.12 s, and its gap
+  starts to close at 0.25 s.
 
 **Only what is live, and in front of the reader, moves.** A launch, a reconnect,
 a pull to refresh, a card put back, a rotation, a resize or a change of text size
-is drawn at once. Several cards changing together start about 70 ms apart (four
-steps at most). A card redirected in flight keeps its speed.
+is drawn at once. Several cards changing together start 70 ms apart, Needs you's
+first (four steps at most).
 
 **Reduce Motion:** no travel, lift, arc or ripple. The card is in its new place at
 once, and the mark on its edge, colour only, stays for three seconds.
@@ -235,17 +246,22 @@ once, and the mark on its edge, colour only, stays for three seconds.
 **Nothing at rest costs anything:** no timers, display links, repeating
 animations or shadows on a card that is not moving.
 
-**Quiet updates wait for a flight to land.** Any agent's update costs the main
-thread about 14 ms with nine cards, even on a fast Mac, more than a frame at
-120 Hz (8.3 ms). So while a card is in flight, a frame that moves no card waits
-until it lands, at most a second. A frame that moves one is applied at once.
+**Every update waits for a flight to land.** An update costs the main thread 30
+to 48 ms in the simulator, several frames at 120 Hz (8.3 ms). Drawn while cards
+flew, it held the screen two or three frames, and the cards in the air stood
+still and then jumped. So while a card is in flight, whatever the stream says (a
+message, a change of state, a new card, a removal) waits until it lands, at most
+a second, and is then applied in the order it came: the cards it moves set off
+with the usual stagger. No card is turned round in mid-air; it lands, and sets
+off again. A list, a fetch or a dismissal does not wait, and has what waits
+applied first.
 
 **A tap on Focus or Resume while cards are moving does nothing,** because the
 wrong window would come forward. It asks at the moment of the tap, so nothing
 redraws.
 
-The movement itself is in `KanbanMotion.swift`, with the reason for each
-modifier beside it. The short version:
+The movement itself is in `KanbanMotion.swift`, with every number at its head
+(`KanbanMotion`) and the reason for each modifier beside it. The short version:
 - `geometryGroup()` goes **outside** a transaction that takes the animation out of
   the card's contents, and only in an update that moves cards.
 - z-order is the order cards arrived in, taken only when a card changes column,
