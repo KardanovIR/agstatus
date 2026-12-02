@@ -447,15 +447,16 @@ text, in whole pixels), on the card's glide and over the colours' 0.4 s. The
 readings stand one window apart, so the window always holds exactly one word's
 height of ink: all of one word, or the foot of the old one over the head of the
 new. No two words are ever drawn in one place, nothing blurs, and the window is
-never empty. A word is never rotated, scaled or faded. At rest the card draws its
-reading as it always did. While it rolls, the new reading is laid out unseen
+never empty. A word is never rotated, scaled or faded. At rest the card draws
+its reading as it always did. While it rolls, the new reading is laid out unseen
 where it will stand, so the card has its new size from the update on, as before,
-and nothing is laid out again when the roll ends. Nothing else on the card
-moves; a new message still changes at once. The roll's clock runs on the frames
-it is drawn in, at most 25 ms from one to the next (`ReadingMotion.frameMost`):
-at 60 or 120 frames a second it is the time, and a pass that holds the main
-thread stops the strip where it is, and it goes on from there instead of
-jumping to where the time would have taken it.
+and nothing is laid out again when the roll ends; the strip goes then, or once
+the cards in flight have landed, since taking it off is a pass of the main
+thread. Nothing else on the card moves; a new message still changes at once. The
+roll's clock runs on the frames it is drawn in, at most 25 ms from one to the
+next (`ReadingMotion.frameMost`): at 60 or 120 frames a second it is the time,
+and a pass that holds the main thread stops the strip where it is, and it goes
+on from there instead of jumping to where the time would have taken it.
 
 When the movement was made, a blur, a symbol replace, a fade, and a fade out
 and in were tried for the word at a tenth of its speed: the blur was illegible
@@ -519,7 +520,7 @@ update; the frame probes sit on the strip's own readings and on the mark's layer
 |---|---|
 | A roll | first moves 72-126 ms after the update (the update's own pass, 40-60 ms here, comes first); half way at 205-260 ms; within a quarter point at 351-410 ms; past its place by 0.00pt; top speed 100 pt/s (157 at xxxL, where the window is 27.5pt) |
 | Smoothness | the largest change of speed from one frame to the next 19-20% of the top speed (0.33pt a frame), no late frame, no frame held more than 0.08pt |
-| At rest | the strip is gone 435-536 ms after the update; the card draws its own badge |
+| At rest | the strip is gone 435-536 ms after the update, or once the cards in flight have landed (790-840 ms beside a move); the card draws its own badge |
 | The mark | first lit 189-243 ms, at 0.550 (0.700 under Increase Contrast) at 305-360 ms, gone by 978-1026 ms; one rise, no dips |
 | A burst, 0, 0.6 and 1.4 s | three clean rolls, one mark |
 | A burst, 0, 150 and 300 ms | the two later changes wait for the first roll and are rolled as one, to the latest, added to the strip in the pass that applies them: the strip stops through that pass and goes on, no frame more than 1.3 to 2.1pt short of its pace and none faster than its top. On the time's clock that frame was 0.7 to 9.1pt short (two builds, eight runs). With nothing held, the same burst stalls the strip 4pt |
@@ -530,7 +531,7 @@ update; the frame probes sit on the strip's own readings and on the mark's layer
 | A change held for a landing | rolls as the card lands; the landing mark takes the new ink as it rises, and no second mark comes |
 | Reduce Motion | no strip; the mark at 0.55 at once, gone at 1.97 s |
 | Portrait, and xxxL | the same, on the narrow card's first line |
-| What it costs | against the board before it, three runs each, by instructions in the first 150 ms after the update: a change in place 5% more with 9 and 50 cards and 8% with 16 (10 to 15% for the first in a session, which makes the fonts and views); a message the same (0 to 4%, the noise); a column move 5 to 12% more. Frames while it rolls take 0.2 to 0.55 ms more of the main thread each than the colour's ease alone (1.1 to 2.2 ms). The strip's going is one pass of 7 to 28 ms, 0.47 to 0.5 s after the update: for a carried card that is in the middle of its flight, which Core Animation draws, and no step was seen in it |
+| What it costs | against the board before it, three runs each, by instructions in the first 150 ms after the update: a change in place 5% more with 9 and 50 cards and 8% with 16 (10 to 15% for the first in a session, which makes the fonts and views); a message the same (0 to 4%, the noise); a column move 5 to 12% more. Frames while it rolls take 0.2 to 0.55 ms more of the main thread each than the colour's ease alone (1.1 to 2.2 ms). Taking the strip off is one pass of 7 to 31 ms: some 0.5 s after the update, that was the middle of a flight, and once in 14 runs it held the display 48 ms and the card in flight jumped 59pt, so a strip waits for the cards in flight to land and goes then; with it, no frame in a flight's middle took more than 9.8 ms |
 
 The strip's clock and the mark's are not quite one: the mark starts as the
 update's pass is made, and the roll on the frame after the pass that follows
