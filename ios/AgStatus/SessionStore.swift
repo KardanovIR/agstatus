@@ -1421,7 +1421,8 @@ final class SessionStore {
 /// again, and the cards it moves set off together, in turn (`MoveCues`).
 ///
 /// It waits while cards are in flight, and is applied in the order it came
-/// when they land, at most `longest` after the first of it began to wait.
+/// when they land, at most `longest` after the first of it began to wait; a
+/// card that leaves as another moves waits a second of its own from then.
 /// Anything that cannot wait has it applied first: a frame past that second,
 /// a list, a fetch, a dismissal. So nothing is lost or put out of order, and
 /// once nothing waits, the board is what it would have been had nothing ever
@@ -1482,8 +1483,9 @@ struct HeldFrames {
         Set(waiting.compactMap { if case .frame(let session) = $0.change { session.id } else { nil } })
     }
 
-    /// Whether `change` waits. `landing` is when the last card in flight
-    /// lands.
+    /// Whether `change` waits: while cards are in flight, and while what
+    /// waited is applied in more than one update. `landing` is when the last
+    /// card in flight lands.
     mutating func holds(_ change: Change, landing: TimeInterval, at now: TimeInterval) -> Bool {
         guard now < landing || awaitsUpdate else { return false }
         if waiting.isEmpty { due = now + Self.longest }
