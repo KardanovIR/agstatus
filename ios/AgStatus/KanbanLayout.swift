@@ -500,6 +500,8 @@ extension Lane {
         verifyCues()
         // The columns' height, and the room a board at its end keeps.
         CardColumns.verify()
+        // The lift, and the head start a card going to Needs you has on it.
+        KanbanMotion.verifyLift()
     }
 
     private static func card(_ id: String, _ status: AgentStatus = .coding, in folder: String = "api",

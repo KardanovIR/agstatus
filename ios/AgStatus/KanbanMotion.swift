@@ -47,6 +47,14 @@ enum KanbanMotion {
     static let lift: TimeInterval = 0.20
     static let hold: TimeInterval = 0.30
     static let setDown: TimeInterval = 0.48
+    /// A card going to Needs you is this far up already in the frame the
+    /// update is drawn in, and goes on up from there at its fastest
+    /// (`quickRise`). Its question is never cut, so it can come a line
+    /// taller, over the gap under it and the edge of the card below, and
+    /// lifted from nothing it lay there for some 60 ms in the simulator
+    /// before its shadow showed: it read as the red card bumping into the
+    /// one below.
+    static let headStart: Double = 0.3
 
     /// Two shadows, as a thing held over a desk has: a close, tight one that
     /// draws its edge over a card of its own colour, and a wide, soft one
@@ -147,6 +155,14 @@ enum KanbanMotion {
         if u >= 1 { return 1 }
         return u * u * u * (10 + u * (-15 + u * 6))
     }
+
+    /// The rest of a lift that has a head start (`headStart`): at its
+    /// fastest at once, and level at the top.
+    static func quickRise(_ u: Double) -> Double {
+        if u <= 0 { return 0 }
+        if u >= 1 { return 1 }
+        return 1 - (1 - u) * (1 - u) * (1 - u)
+    }
 }
 
 /// A move on `KanbanMotion.glide`.
@@ -192,6 +208,9 @@ private struct Glide: CustomAnimation {
 /// first one would be gone in a frame: a card turned round would drop.
 private struct Pulse: CustomAnimation {
     let after: TimeInterval
+    /// How high it is from the start, before its rise
+    /// (`KanbanMotion.headStart`).
+    var headStart: Double = 0
     let rise: TimeInterval
     /// From the start of the rise to the start of the fall, so no less than
     /// `rise`.
@@ -213,7 +232,10 @@ private struct Pulse: CustomAnimation {
     private func height(_ time: TimeInterval) -> Double? {
         let t = time - after
         guard t < hold + fall else { return nil }
-        return KanbanMotion.ease(t / rise) - KanbanMotion.glide((t - hold) / fall)
+        let up = headStart > 0
+            ? 1 - (1 - headStart) * (1 - KanbanMotion.quickRise(t / rise))
+            : KanbanMotion.ease(t / rise)
+        return up - KanbanMotion.glide((t - hold) / fall)
     }
 
     /// Its height and the others': never past 1, and the last one's end
@@ -834,6 +856,9 @@ private struct Travels: ViewModifier {
 
     func body(content: Content) -> some View {
         let launch = cue.launch
+        // A card going to Needs you has a head start on its lift
+        // (`KanbanMotion.headStart`).
+        let toNeedsYou = slot.column == Lane.needsYou.rawValue
         let piece = content
             // Always there. Made as a card first changed column, it took some
             // 15 to 20 ms of the frame the card set off in.
@@ -862,7 +887,7 @@ private struct Travels: ViewModifier {
             .modifier(Comes(arrives: moves && cue == .arriving))
             .modifier(Shadowed(raised: lift, flight: lift))
             .modifier(Raised(raised: lift, flight: lift).ignoredByLayout())
-            .transaction { $0.raise(after: launch) }
+            .transaction { $0.raise(after: launch, headStart: toNeedsYou) }
             .padding(.top, lead)
             // OUTSIDE the transaction: this is what moves. SwiftUI animates
             // the position of each text and shape by itself, from the
@@ -887,8 +912,8 @@ private struct Travels: ViewModifier {
             .layoutValue(key: CardSlotKey.self, value: slot)
             // Where the card stands among the others, and how it goes. Out
             // here, where the Layout can see both.
-            .modifier(Aloft(raised: lift, flight: lift, toNeedsYou: slot.column == Lane.needsYou.rawValue))
-            .transaction { $0.raise(after: launch) }
+            .modifier(Aloft(raised: lift, flight: lift, toNeedsYou: toNeedsYou))
+            .transaction { $0.raise(after: launch, headStart: toNeedsYou) }
     }
 }
 
@@ -1217,11 +1242,11 @@ extension View {
 
 private extension Transaction {
     /// Lifts a card that sets off after `launch`, and sets it down as it
-    /// lands.
-    mutating func raise(after launch: TimeInterval) {
+    /// lands. One with a `headStart` is part of the way up at once.
+    mutating func raise(after launch: TimeInterval, headStart: Bool) {
         guard cardMove == .carried else { return }
-        animation = Animation(Pulse(after: launch, rise: KanbanMotion.lift, hold: KanbanMotion.hold,
-                                    fall: KanbanMotion.setDown))
+        animation = Animation(Pulse(after: launch, headStart: headStart ? KanbanMotion.headStart : 0,
+                                    rise: KanbanMotion.lift, hold: KanbanMotion.hold, fall: KanbanMotion.setDown))
     }
 }
 
@@ -1568,6 +1593,45 @@ extension CardColumns {
         let turned = pass(1000, generation: 2, step: 0.4)
         assert(pass(1000, generation: 2, step: 0.41) < turned && pass(1000, generation: 2) == 1000,
                "turned in mid-move")
+    }
+}
+#endif
+
+#if DEBUG
+extension KanbanMotion {
+    /// The lift through a move (`Pulse`), and the head start a card going to
+    /// Needs you has on it, run with the kanban's other tables
+    /// (`Lane.verify`).
+    static func verifyLift() {
+        Pulse.verify()
+    }
+}
+
+private extension Pulse {
+    static func verify() {
+        let plain = Pulse(after: 0, rise: KanbanMotion.lift, hold: KanbanMotion.hold, fall: KanbanMotion.setDown)
+        let quick = Pulse(after: 0, headStart: KanbanMotion.headStart, rise: KanbanMotion.lift,
+                          hold: KanbanMotion.hold, fall: KanbanMotion.setDown)
+        let over = KanbanMotion.hold + KanbanMotion.setDown
+        func near(_ a: Double?, _ b: Double) -> Bool { a.map { abs($0 - b) < 1e-9 } ?? false }
+        // In the frame the update is drawn in, a card going to Needs you is
+        // already part of the way up, and any other not at all.
+        assert(near(plain.height(0), 0) && near(quick.height(0), KanbanMotion.headStart), "the update's frame")
+        // It goes on up from there at once, never back, and is all the way
+        // up when any other is.
+        let frames = stride(from: 0.0, through: KanbanMotion.hold, by: 1.0 / 120).compactMap { quick.height($0) }
+        assert(zip(frames, frames.dropFirst()).allSatisfy { $1 >= $0 } && frames[1] > KanbanMotion.headStart + 0.05,
+               "up at once")
+        assert(near(quick.height(KanbanMotion.lift), 1) && near(plain.height(KanbanMotion.lift), 1), "all the way up")
+        // Coming down the two are one, and over at the same time.
+        assert(stride(from: KanbanMotion.lift, to: over, by: 0.01).allSatisfy { quick.height($0) == plain.height($0) },
+               "set down as any other")
+        assert(quick.height(over) == nil && plain.height(over) == nil, "and over")
+        // One that sets off after others waits its turn part of the way up.
+        let later = Pulse(after: 2 * KanbanMotion.launchGap, headStart: KanbanMotion.headStart,
+                          rise: KanbanMotion.lift, hold: KanbanMotion.hold, fall: KanbanMotion.setDown)
+        assert(near(later.height(0), KanbanMotion.headStart)
+               && near(later.height(2 * KanbanMotion.launchGap), KanbanMotion.headStart), "waiting its turn")
     }
 }
 #endif
