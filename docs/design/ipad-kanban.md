@@ -78,6 +78,11 @@ gap 24, gutters 16.
   `updatedAt` orders nothing: it changes with every report.
 - Nothing else reorders anything: not a message, a phase, a token count, a
   subagent, or a card going stale.
+- A card that these rules move within its own column, past a card that stayed
+  where it was, is carried as a card that changes column is (see
+  [Motion](#motion)): a done card that goes idle and drops below every done
+  card, an idle one that finishes and goes back to the top of Done, a card in
+  progress filed under its first folder.
 
 `store.sessions` is never reordered: it is the phone's order. The columns are a
 pure value resolved in the board's body and stored in `onChange`
@@ -100,6 +105,15 @@ card in flight, and would clip it.
 
 The limits panel and the three headings are fixed above the scroll.
 
+**Sized for hosted boards.** A hosted board holds fifty cards at most, and the
+kanban is built for that: the Layout places every card on each frame of a move.
+A self-hosted server keeps every session, with no cap and no expiry. With 200
+cards on the board a move's layout runs at about 40 to 50 frames a second (its
+passes 20 to 26 ms apart at the median, against 17 at fifty), its first frames
+come 31 to 102 ms apart, and the first layout lands 42 to 54 ms after the update
+(11 to 13 at fifty). Measured on a shared Mac under load, so the absolute times
+run high; the 50- and 200-card runs were made back to back.
+
 ## Headings
 
 One line and a 1pt rule (`hairlineStrong`, increased under Increase Contrast) as
@@ -118,6 +132,10 @@ tertiary in tabular figures.
 - At the trailing edge, how many of the column's cards cannot be read without
   scrolling: "3 below", "1 above", or both (12 tertiary). State changes only
   when a number does, from one observer on the content, never one per card.
+  The notes stay while another screen is pushed over the board (a session's
+  history, an agent's usage), and are there when it closes. What the board
+  knows of where its cards are drawn is forgotten only when the columns go:
+  another arrangement, no cards, or a board that is gone.
 - When it is tight, "· 1 no update" or "· 1 idle" goes first, then the edge
   note. A title is never cut.
 
@@ -126,14 +144,30 @@ tertiary in tabular figures.
 The Needs you column is the alarm: its cards stand together at the top left,
 each with its own Focus button. **The needs-you bar shows only while a blocked
 card cannot be read without scrolling.** There is one alarm at a time: either
-you can see the card, or the bar tells you about it. The bar does what it does
-today (Show, Next, its words, its beat).
+you can see the card, or the bar tells you about it.
+
+So the bar names, and Show and Next bring, only the blocked cards that cannot
+be read: those of Needs you's first cards that are above the view, and of its
+last that are below it. It walks them in reading order, on from the card it
+brought last, and round. Its count is every blocked card. It says Next only for
+a card other than the one it brought last; that card, out of sight again and
+the only one, is Show. Otherwise the bar does what it does today (its words,
+its beat).
 
 The band the bar would cover always counts as unreadable, whether or not it is
 showing, so the bar's own arrival can never change whether it is needed.
 
-Magic Tap goes to the next blocked card whenever one is blocked, with or without
-the bar. Announcements do not change.
+While cards fly, a bar that would come out for a blocked card that has just
+gone out of view waits until they land, 0.72 s after the last one set off: the
+card can be seen until it has gone. Measured, the card is out of view 0.20 to
+0.27 s after the update and the bar comes 0.73 to 0.82 s after it, so they are
+never on screen together. A bar that is out goes, or changes its count, at
+once. Under Reduce Motion nothing flies, and nothing waits.
+
+Magic Tap and the Needs you heading's "Show next blocked" go to a blocked card
+whenever one is blocked, with or without the bar. While the bar shows, each is
+a press of the bar and brings the card it names. With no bar, they walk every
+blocked card, as before. Announcements do not change.
 
 ## Cards
 
@@ -206,25 +240,39 @@ always pinned.
 
 **The character: a flight strip lifted off its rail, carried across and set
 down.** Weighty, continuous and exact. It never wobbles, snaps, flashes or pops.
-One hero per change (the card that changed column), neighbours that make room
-for it, and one mark where it lands.
+One hero per change (the card that changed column, or moved itself within
+one), neighbours that make room for it, and one mark where it lands.
 
 - **Lift:** the card grows to 1.03 from its top edge, which rises 6.5pt, and
   casts two black shadows: a tight one that draws its edge over a card of its own
   colour, and a soft one that says how high it is. So it clearly passes over the
   others.
 - **Travel:** a glide that starts from rest and never overshoots, its speed
-  going as u²(1 − u)⁴ over 0.8 s: about a tenth of the way at 200 ms, half way at
-  about 340 ms, within half a point of its place by about 0.75 s. The update's
-  slow first frame costs it less than a point.
+  going as u²(1 − u)⁴ over 0.8 s. The curve is 24.4% of the way at 200 ms and
+  half way at 291 ms. The simulator starts the animation's clock about 50 ms
+  after the update, so measured from the update it is 7 to 15% of the way at
+  200 ms and half way at 337 to 374 ms. It is within half a point of its place
+  by about 0.75 s. A slow first frame of up to about 32 ms costs a 395pt carry
+  less than a point (0.78pt); one of 48 ms costs it 2.5pt, and one of 70 ms
+  7.1pt.
 - **Colour:** the card's surface and edge ease from the old state's to the new
   one's over 0.4 s. The state's glyph and word change as one, at once. Text is
   never cross-faded: old and new words are never drawn over each other.
 - **Room:** the column it joins parts ahead of it, from the top, each card a few
   milliseconds after the one above, so a gap narrows by 4.5pt at most (capped at
   150 ms). The one it leaves closes up together once the card has cleared, 0.12 s
-  after it set off, with the board's height, so a board scrolled to its end holds
-  still.
+  after the last card to set off, with the board's height, so a board scrolled
+  to its end holds still.
+- **Within a column:** a card that moves itself past cards that stay where they
+  are (see [Order](#order)) is carried as one that changes column is: lifted
+  above every other card, glided on the same curve and set down with its mark.
+  Going down, the cards it passes close up behind it together once it has
+  cleared, as a column a card leaves does; going up, they part for it from the
+  top, as a column a card joins does. A card that only goes up or down as others
+  come, go or move past it is not lifted, and nor is one that stands where it
+  stood, as the last done card does when it goes idle. It is a flight like any
+  other: what waits for a flight waits for it, and a tap on Focus or Resume does
+  nothing while it flies.
 - **Set down:** the lift eases out as the card lands. Then, 0.74 s after it set
   off, the card's edge stands at its state's full ink within 0.1 s and eases back
   over 0.8 s, once. Core Animation draws it, so nothing runs in the app meanwhile.
@@ -233,7 +281,8 @@ for it, and one mark where it lands.
   the word. The card stays where it is.
 - **Coming and going:** a new card fades in under the cards that part for it,
   from a little smaller and higher. One that leaves fades in 0.12 s, and its gap
-  starts to close at 0.25 s.
+  starts to close at 0.25 s; when a card is carried in the same update, 0.12 s
+  after the last one sets off.
 
 **Only what is live, and in front of the reader, moves.** A launch, a reconnect,
 a pull to refresh, a card put back, a rotation, a resize or a change of text size
@@ -241,20 +290,28 @@ is drawn at once. Several cards changing together start 70 ms apart, Needs you's
 first (four steps at most).
 
 **Reduce Motion:** no travel, lift, arc or ripple. The card is in its new place at
-once, and the mark on its edge, colour only, stays for three seconds.
+once, whether it changed column or moved within one, and the mark on its edge,
+colour only, stays for three seconds.
 
-**Nothing at rest costs anything:** no timers, display links, repeating
-animations or shadows on a card that is not moving.
+**Nothing at rest costs anything** but clocks of 30 seconds: no display links,
+repeating animations or shadows on a card that is not moving. Every card keeps
+the clock it has on the phone, and the In progress heading has two of its own,
+one drawn and one for VoiceOver, which count its silent cards.
 
-**Every update waits for a flight to land.** An update costs the main thread 30
-to 48 ms in the simulator, several frames at 120 Hz (8.3 ms). Drawn while cards
-flew, it held the screen two or three frames, and the cards in the air stood
-still and then jumped. So while a card is in flight, whatever the stream says (a
-message, a change of state, a new card, a removal) waits until it lands, at most
-a second, and is then applied in the order it came: the cards it moves set off
-with the usual stagger. No card is turned round in mid-air; it lands, and sets
-off again. A list, a fetch or a dismissal does not wait, and has what waits
-applied first.
+**What the stream says of the cards waits for a flight to land.** An update
+costs the main thread 30 to 48 ms in the simulator, several frames at 120 Hz
+(8.3 ms). Drawn while cards flew, it held the screen two or three frames, and
+the cards in the air stood still and then jumped. So while a card is in flight,
+the stream's session and remove frames (a message, a change of state, a new
+card, a removal) wait until it lands, at most a second, and are then applied in
+the order they came: the cards they move set off with the usual stagger. The
+stream turns no card round in mid-air; it lands, and sets off again. Its usage,
+presence and acks are applied at once. They move no card, but can still cost a
+pass of the board mid-flight; the hook posts usage at most once every five
+minutes for each machine, and the limits panel can show a new agent's usage
+about a second before its card comes. A list, a fetch or a dismissal does not
+wait, and has what waits applied first, at once: a dismissal made while cards
+fly can turn one round in mid-air, which the glide allows for.
 
 **A tap on Focus or Resume while cards are moving does nothing,** because the
 wrong window would come forward. It asks at the moment of the tap, so nothing
@@ -264,8 +321,8 @@ The movement itself is in `KanbanMotion.swift`, with every number at its head
 (`KanbanMotion`) and the reason for each modifier beside it. The short version:
 - `geometryGroup()` goes **outside** a transaction that takes the animation out of
   the card's contents, and only in an update that moves cards.
-- z-order is the order cards arrived in, taken only when a card changes column,
-  and never lowered.
+- z-order is the order cards arrived in, taken only when a card is carried, to
+  another column or within its own, and never lowered.
 - The Layout eases its own height on the same curve. Otherwise a board scrolled
   to its end jumps by a card when its tallest column loses one.
 
@@ -288,6 +345,13 @@ kanban is showing, at most one card changes column in a tick, and then none for
 two ticks, which is about one move every 17 seconds. Everything else about the
 demo, and all of it on the phone, is unchanged.
 
+A demo script (`AGSTATUS_DEMO_SCRIPT`, Debug builds only) makes each step to the
+board as it will be once everything that waits is applied, in the order it
+came, as the store applies it: a step can change a card whose arrival still
+waits for a flight, and a list step keeps a card that waits to come and leaves
+out one that waits to go. Stopping the demo, or starting it again, cancels the
+script, so it plays once.
+
 ## Open
 
 - Claude Code's `idle_prompt`, about a minute after a turn ends, is posted as
@@ -296,4 +360,7 @@ demo, and all of it on the phone, is unchanged.
   bar showed it; a kanban makes it a moving card. Find out whether it happens on
   the owner's board. If so, the fix belongs in the hook.
 - Kept places, if the columns feel busy (see [Order](#order)).
+- Boards of more than fifty cards, if self-hosted boards matter (see
+  [One scroll](#one-scroll)): place only the cards that move on each frame, or
+  lay out lazily the ones far out of view.
 - Whether the project sections that 1.7.0 added are missed here.
