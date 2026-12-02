@@ -611,8 +611,8 @@ private enum CardMove {
     case none
     /// They are in their new places at once.
     case drawn
-    /// The same, and a card that changed column is marked where it is now.
-    /// Reduce Motion.
+    /// The same, and a card that changed column, or moved itself within one,
+    /// is marked where it is now. Reduce Motion.
     case marked
     /// They move.
     case carried
@@ -753,8 +753,9 @@ private struct Travels: ViewModifier {
 /// grows from the middle of its top edge, so that edge goes up as far on a
 /// tall card, one with its subagents open, as on any other.
 ///
-/// `flight` is the number the card took when it last changed column, and
-/// `raised` starts as the same. What is animated is `raised`, which has the
+/// `flight` is the number the card took when it was last carried, to another
+/// column or within its own (`ColumnPlaces.lift`), and `raised` starts as the
+/// same. What is animated is `raised`, which has the
 /// card's height on top of it for as long as the card is up (`Pulse`).
 ///
 /// One transform, rather than `.scaleEffect` and `.offset`. `.offset` is
@@ -843,7 +844,7 @@ private struct Aloft: ViewModifier, Animatable {
         let isUp = raised > flight
         content
             .transition(.goes(atOnce: isUp))
-            // Far past any number of cards that have changed column.
+            // Far past any number of cards that have been carried.
             .zIndex(isUp ? flight + (toNeedsYou ? 2_000_000 : 1_000_000) : flight)
     }
 }
@@ -951,7 +952,8 @@ private struct Settles: GeometryEffect {
 /// instructions for a message, and no more time on the main thread than the
 /// noise. The updates that come while cards fly wait for them to land.
 private struct LandingMark: UIViewRepresentable {
-    /// Changes each time the card changes column (`ColumnPlaces.lift`).
+    /// Changes each time the card is carried, to another column or within its
+    /// own (`ColumnPlaces.lift`).
     let flight: Double
     /// How long after the update the card sets off.
     let launch: TimeInterval
@@ -1050,7 +1052,8 @@ extension View {
     /// and stands in `slot`.
     ///
     /// `lift` is where it stands among the others, and changes each time the
-    /// card changes column, which is what lifts it and marks it. `state` is
+    /// card is carried, to another column or within its own, which is what
+    /// lifts it and marks it. `state` is
     /// what the card wears, for the mark's colour. `moves` is whether this
     /// pass may move anything, and `lead` is the air the card carries above
     /// itself for a jump.
