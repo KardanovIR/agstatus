@@ -563,11 +563,13 @@ struct MoveGate<Shape: Equatable>: Equatable {
 
 /// When cards are in flight.
 ///
-/// The board says when cards set off and how long they take. Two things ask
-/// whether any are still flying, each at the moment it matters: a tap on
+/// The board says when cards set off and how long they take. Three things
+/// ask whether any are still flying, each at the moment it matters: a tap on
 /// Focus or Resume, which would bring the wrong window forward if the card
-/// under the finger is on its way somewhere else, and the store, which holds
-/// back what the stream says until the cards have landed (`HeldFrames`).
+/// under the finger is on its way somewhere else; the store, which holds
+/// back what the stream says until the cards have landed (`HeldFrames`); and
+/// the count of what can be read, which holds the needs-you bar back until a
+/// blocked card flying out of view has gone (`CardSight`).
 ///
 /// A time and not a flag, so nothing has to run when a flight ends, and not
 /// observed, so a flight redraws nothing.
@@ -1199,6 +1201,11 @@ final class CardSight: @unchecked Sendable {
 
     @ObservationIgnored private let lock = NSLock()
     @ObservationIgnored private var drawn = Drawn()
+    /// The kanban's cards in flight, which a count that would bring the bar
+    /// out waits for (`barWaits`). Main thread only.
+    @ObservationIgnored private var flights: CardFlights?
+    /// A count is waiting for them to land.
+    @ObservationIgnored private var waitsForLanding = false
 
     /// A column's cards that cannot be read.
     subscript(lane: Lane) -> HiddenCards.Edges {
@@ -1244,17 +1251,55 @@ final class CardSight: @unchecked Sendable {
         }
     }
 
+    /// The cards in flight that a count which would bring the bar out waits
+    /// for: the kanban's, while it shows. Main thread only.
+    func follow(_ flights: CardFlights?) {
+        self.flights = flights
+    }
+
     /// Counts again from what is written down now, and changes only what has
     /// changed. Main thread only.
     func recount() {
         let drawn = lock.withLock { self.drawn }
         guard let hidden = drawn.hidden else { return }
         let blocks = Blocks(hidden: hidden.blocked, cut: Cut(track: drawn.track, line: drawn.line))
-        if self.blocks != blocks { self.blocks = blocks }
+        if self.blocks != blocks {
+            if let wait = barWaits(for: blocks) {
+                recount(after: wait)
+            } else {
+                self.blocks = blocks
+            }
+        }
         let columns = hidden.columns
         if needsYou != columns[Lane.needsYou.rawValue] { needsYou = columns[Lane.needsYou.rawValue] }
         if inProgress != columns[Lane.inProgress.rawValue] { inProgress = columns[Lane.inProgress.rawValue] }
         if done != columns[Lane.done.rawValue] { done = columns[Lane.done.rawValue] }
+    }
+
+    /// How long a count that would bring the bar out waits for cards in
+    /// flight to land; nil when it is told now.
+    ///
+    /// The places are where the cards are going. A blocked card that flies
+    /// out of view is counted out of it as it sets off, and the bar came in
+    /// while the card was still on the screen, red and lifting: two alarms
+    /// for a fifth of a second. It can be seen until it has gone, so the bar
+    /// waits for it to land. A bar that is out goes, or changes its count,
+    /// at once.
+    private func barWaits(for blocks: Blocks) -> TimeInterval? {
+        guard let shown = self.blocks, shown.hidden.isEmpty, !blocks.hidden.isEmpty, shown.cut == blocks.cut,
+              let flights else { return nil }
+        return MainActor.assumeIsolated { flights.inFlight ? flights.landing - CardFlights.now : nil }
+    }
+
+    /// Counts again once `wait` is over: once, however many counts wait.
+    private func recount(after wait: TimeInterval) {
+        guard !waitsForLanding else { return }
+        waitsForLanding = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, wait)) { [weak self] in
+            guard let self else { return }
+            self.waitsForLanding = false
+            self.recount()
+        }
     }
 
     /// The columns have gone, and with them everything known about their

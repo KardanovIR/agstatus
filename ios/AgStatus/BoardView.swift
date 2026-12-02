@@ -416,9 +416,12 @@ struct BoardView: View {
             drawnGate = gate
         }
         // The store holds the stream's frames back for the kanban's flights,
-        // and slows the demo to the kanban's pace, only while there is one.
+        // and slows the demo to the kanban's pace, and the needs-you bar
+        // waits for a card in flight to leave the view (`CardSight`), only
+        // while there is one.
         .onChange(of: plan.arrangement == .kanban, initial: true) { _, isKanban in
             store.kanbanShows(isKanban ? flights : nil)
+            sight.follow(isKanban ? flights : nil)
         }
         // When the kanban's columns go, for another arrangement, no cards or
         // a board that is gone, what comes back is looked at afresh, and
