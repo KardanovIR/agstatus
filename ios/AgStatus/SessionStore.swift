@@ -547,8 +547,18 @@ final class SessionStore {
 
     /// How long what waits has left to wait; nil when that is no time at all,
     /// or nothing waits.
+    ///
+    /// What waits for cards in flight waits for a rolling reading too
+    /// (`CardFlights.settles`), but for what is left of an update split in
+    /// two (`HeldFrames.release`): that is the rest of the same update, and
+    /// goes once the board has drawn its first half, whatever that half set
+    /// rolling. Its pass then comes as the roll sets off, which starts from
+    /// rest. Held for the roll, a card going to Needs you set off a third of
+    /// a second late, and its pass, 40 to 75 ms in the simulator, came as the
+    /// word was settling and stopped it a point or two short of its place.
     private var untilHeldApply: TimeInterval? {
-        held.remaining(landing: flights?.settles ?? 0, at: CardFlights.now)
+        let landing = held.restIsNext ? flights?.landing : flights?.settles
+        return held.remaining(landing: landing ?? 0, at: CardFlights.now)
     }
 
     /// The kanban is showing, with these cards in flight, or with nil is not.
@@ -1183,8 +1193,8 @@ final class SessionStore {
                     #endif
                     // A tick moves cards as the stream does, and waits as the
                     // stream's frames do: for the cards in flight to land, a
-                    // dismissed card's gap among them, and for what waited
-                    // for them to be applied first.
+                    // dismissed card's gap among them, for a rolling reading,
+                    // and for what waited for them to be applied first.
                     await self.untilSettled()
                     guard !Task.isCancelled, self.connection == .demo else { return }
                 }
@@ -1208,6 +1218,8 @@ final class SessionStore {
                 // cards in flight does (`HeldFrames.release`): the cards that
                 // stay first, and once the board has drawn them, the cards it
                 // moves, but for any that something else has changed since.
+                // The second is the rest of the same tick, and does not wait
+                // for a reading the first set rolling (`untilHeldApply`).
                 if self.flights != nil, let staying = Self.staying(self.sessions, to: incoming) {
                     #if DEBUG
                     let stay = zip(self.sessions, staying).filter { $0 != $1 }.map(\.1.id)
@@ -1233,11 +1245,12 @@ final class SessionStore {
         }
     }
 
-    /// Until the kanban's cards in flight have landed and nothing waits for
-    /// them (`HeldFrames`), or the kanban has gone.
+    /// Until the kanban's cards in flight have landed, and its rolling
+    /// readings (`CardFlights.settles`), and nothing waits for them
+    /// (`HeldFrames`), or the kanban has gone.
     private func untilSettled() async {
-        while let flights, flights.inFlight || !held.isEmpty, !Task.isCancelled {
-            let wait = max(flights.landing - CardFlights.now, 0.01)
+        while let flights, CardFlights.now < flights.settles || !held.isEmpty, !Task.isCancelled {
+            let wait = max(flights.settles - CardFlights.now, 0.01)
             try? await Task.sleep(for: .seconds(wait), tolerance: .milliseconds(4))
         }
     }
@@ -1481,6 +1494,11 @@ struct HeldFrames {
     private(set) var awaitsUpdate = false
 
     var isEmpty: Bool { waiting.isEmpty }
+
+    /// Whether what goes next is what was left of an update split in two
+    /// (`release`), which waits for cards in flight and for nothing else
+    /// (`SessionStore.untilHeldApply`).
+    var restIsNext: Bool { waiting.first?.isRest == true }
 
     /// The cards the frames here are about, among them any they bring.
     var framed: Set<String> {
@@ -1753,6 +1771,9 @@ extension SessionStore {
         var cards: [Session] = []
         var held = HeldFrames()
         var landing: TimeInterval = 0
+        /// On the kanban, when the reading of a card whose state the last
+        /// update changed has all but landed (`CardFlights.turn`).
+        var turning: TimeInterval = 0
         var now: TimeInterval = 100
         /// A card dismissed and not yet answered for, and where it was.
         var dismissed: (session: Session, index: Int)?
@@ -1767,7 +1788,20 @@ extension SessionStore {
 
         static let flight: TimeInterval = 0.72
 
+        /// What the stream's frames wait for: `CardFlights.settles`.
+        var settles: TimeInterval { max(landing, turning) }
+
         func card(_ id: String) -> Session? { cards.first { $0.id == id } }
+
+        /// On the kanban, a card whose state an update changes rolls its
+        /// reading (`RollingReading`), which what comes next waits for.
+        private mutating func rolls(since before: [Session]) {
+            guard splits else { return }
+            let was = Dictionary(before.map { ($0.id, $0.displayStatus) }) { first, _ in first }
+            if cards.contains(where: { card in was[card.id].map { $0 != card.displayStatus } ?? false }) {
+                turning = max(turning, now + ReadingMotion.landed)
+            }
+        }
 
         private mutating func apply(_ frame: Session) {
             if let index = cards.firstIndex(where: { $0.id == frame.id }) {
@@ -1795,14 +1829,16 @@ extension SessionStore {
 
         /// `receive`.
         mutating func frame(_ frame: Session) {
-            if held.holds(.frame(frame), landing: landing, at: now) { return }
+            if held.holds(.frame(frame), landing: settles, at: now) { return }
             applyHeld()
+            let before = cards
             apply(frame)
+            rolls(since: before)
         }
 
         /// `remove`.
         mutating func remove(_ id: String) {
-            if held.holds(.removal(id), landing: landing, at: now) { return }
+            if held.holds(.removal(id), landing: settles, at: now) { return }
             applyHeld()
             cards.removeAll { $0.id == id }
         }
@@ -1850,7 +1886,9 @@ extension SessionStore {
                     held.drawn()
                     continue
                 }
-                let wait = held.remaining(landing: landing, at: now) ?? 0
+                // `untilHeldApply`: the rest of a split update waits for
+                // cards in flight alone.
+                let wait = held.remaining(landing: held.restIsNext ? landing : settles, at: now) ?? 0
                 guard now + wait <= then else { break }
                 now += wait
                 let before = cards
@@ -1860,6 +1898,7 @@ extension SessionStore {
                 if splits && SessionStore.movesCards(from: before, to: cards) {
                     landing = max(landing, now + Self.flight)
                 }
+                rolls(since: before)
             }
             now = then
         }
@@ -2059,6 +2098,25 @@ extension SessionStore {
             $0.frame(card("a", .testing, "1"))
         }
         assert(board.updates.map(changed) == [["a"], ["b"]] && board.times[0] == board.times[1], "nothing to wait for")
+        // A reading the first half sets rolling holds the rest of its own
+        // update for nothing: that goes as the roll sets off. What comes
+        // after waits for the roll, as it would for a flight.
+        board = kanban {
+            $0.frame(card("b", .coding, "1"))
+            $0.frame(card("a", .testing, "1"))
+        }
+        assert(board.updates.map(changed) == [["a"], ["b"]] && board.times[0] == board.times[1],
+               "the rest of an update goes with it, whatever its first half rolls")
+        board = HeldBoard()
+        board.splits = true
+        board.cards = [card("a", .coding, "0")]
+        board.frame(card("a", .testing, "1"))
+        board.frame(card("a", .testing, "2"))
+        assert(said(board) == "1", "a rolling reading holds what comes")
+        board.pass(ReadingMotion.landed - 0.01)
+        assert(said(board) == "1", "until it has all but landed")
+        board.pass(0.02)
+        assert(said(board) == "2", "and no longer")
         board = inFlight()
         board.frame(card("b", .coding, "1"))
         board.frame(card("a", .coding, "1"))
