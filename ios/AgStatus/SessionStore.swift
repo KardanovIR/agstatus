@@ -512,7 +512,7 @@ final class SessionStore {
     /// draw it (`HeldFrames.release`): what is left of it waits for the next
     /// update.
     private func releaseHeld() {
-        let changes = held.release(over: sessions, splits: flights != nil)
+        let changes = held.release(over: sessions, at: CardFlights.now, splits: flights != nil)
         guard !changes.isEmpty else { return }
         #if DEBUG
         traceHeld("applied \(changes.map(\.id))" + (held.isEmpty ? "" : ", then \(held.ids)"))
@@ -1412,8 +1412,8 @@ final class SessionStore {
 /// waited: `SessionStore.verifyHeldFrames` holds it to that.
 ///
 /// What waited is applied as the kanban can draw it (`release`), which can
-/// take two updates: the cards it leaves where they are first, then the
-/// cards it moves.
+/// take an update or two more: the cards it leaves where they are first,
+/// then the cards it moves, and a card that leaves once those have landed.
 ///
 /// Times are `CardFlights.now`'s. With no flights, which is everywhere but on
 /// the kanban, the landing is 0 and nothing ever waits.
@@ -1440,6 +1440,9 @@ struct HeldFrames {
         let change: Change
         /// What was left of an update split in two, applied as the next one.
         var isRest = false
+        /// A removal that has waited for a card that moved to land, and
+        /// waits for no other.
+        var hasWaited = false
     }
 
     /// What a card's changes do to its place on the board, all of them
@@ -1523,9 +1526,19 @@ struct HeldFrames {
     /// where they are come first, in an update of their own that moves
     /// nothing, and the rest comes in the next one, as one.
     ///
+    /// And a card that leaves, in an update that moves another, waits for
+    /// that one to land, once. Some 190 and 250 ms after the update the board
+    /// lets go of a card that has gone and counts its cards again, two passes
+    /// of the main thread of 11 to 21 ms each in the simulator, which came
+    /// in the middle of the flight: a pass that long holds the moving card
+    /// still for a frame or two, and then it jumps, 40pt in one frame. The
+    /// move is the news, so it is not held back for a card that has gone,
+    /// which is quiet news; that card fades, and its gap closes, as it would
+    /// have alone.
+    ///
     /// Each card's changes go together, in the order they came, so the board
     /// is the same as if all of it had been applied at once.
-    mutating func release(over board: [Session], splits: Bool) -> [Change] {
+    mutating func release(over board: [Session], at now: TimeInterval, splits: Bool) -> [Change] {
         guard splits else { return releaseAll() }
         // What was left of a split update goes as one, before what came
         // after it.
@@ -1544,6 +1557,18 @@ struct HeldFrames {
                 item.isRest = true
                 return item
             }
+        } else if batch.contains(where: { effect($0) == .moves }) {
+            func leavesLater(_ item: Waiting) -> Bool { effect(item) == .leaves && !item.hasWaited }
+            applied = batch.filter { !leavesLater($0) }
+            waits = batch.filter(leavesLater).map {
+                var item = $0
+                item.isRest = false
+                item.hasWaited = true
+                return item
+            }
+            // Its second is counted from here: it waits for a flight that
+            // has not yet set off.
+            if !waits.isEmpty { due = now + Self.longest }
         }
         waiting = waits + later
         awaitsUpdate = !waiting.isEmpty
@@ -1709,8 +1734,9 @@ extension SessionStore {
         /// moves, for `flight`.
         var splits = false
         /// Each update that applied what waited, in order: the cards before
-        /// it and after it.
+        /// it and after it, and when it was made.
         var updates: [(before: [Session], after: [Session])] = []
+        var times: [TimeInterval] = []
 
         static let flight: TimeInterval = 0.72
 
@@ -1799,8 +1825,9 @@ extension SessionStore {
                 guard now + wait <= then else { break }
                 now += wait
                 let before = cards
-                for change in held.release(over: cards, splits: splits) { apply(change) }
+                for change in held.release(over: cards, at: now, splits: splits) { apply(change) }
                 updates.append((before, cards))
+                times.append(now)
                 if splits && SessionStore.movesCards(from: before, to: cards) {
                     landing = max(landing, now + Self.flight)
                 }
@@ -1929,7 +1956,7 @@ extension SessionStore {
             var board = inFlight()
             board.splits = true
             changes(&board)
-            board.pass(1)
+            board.pass(2)
             assert(!board.updates.contains(where: HeldBoard.mixes) && board.held.isEmpty, "drawn as it can be")
             return board
         }
@@ -1962,12 +1989,36 @@ extension SessionStore {
             $0.remove("b")
             $0.frame(card("a", .testing, "1"))
         }
-        assert(board.updates.map(changed) == [["a"], ["b", "n"]], "a card that comes, or goes, moves the others")
+        assert(board.updates.map(changed) == [["a"], ["n"], ["b"]], "a card that comes, or goes, moves the others")
         board = kanban {
             $0.frame(card("a", .testing, "1"))
             $0.frame(card("b", .blocked, "1"))
         }
         assert(board.updates.count == 1, "nothing moves: one update")
+        // A card that leaves, in an update that moves another, waits for that
+        // one to land, once, and then goes on its own. With nothing to wait
+        // for, it goes at once.
+        board = kanban {
+            $0.frame(card("a", .done, "1"))
+            $0.remove("b")
+        }
+        assert(board.updates.map(changed) == [["a"], ["b"]]
+               && abs(board.times[1] - board.times[0] - HeldBoard.flight) < 1e-9,
+               "the move first, and the card that leaves once it has landed")
+        board = inFlight()
+        board.splits = true
+        board.frame(card("a", .done, "1"))
+        board.remove("b")
+        board.pass(0.7)
+        board.frame(card("c", .blocked, "new"))
+        board.pass(2)
+        assert(board.updates.map(changed) == [["a"], ["b", "c"]] && board.held.isEmpty,
+               "once: it goes with the next card that moves")
+        board = kanban {
+            $0.remove("b")
+            $0.frame(card("a", .testing, "1"))
+        }
+        assert(board.updates.map(changed) == [["a"], ["b"]] && board.times[0] == board.times[1], "nothing to wait for")
         board = inFlight()
         board.frame(card("b", .coding, "1"))
         board.frame(card("a", .coding, "1"))
