@@ -36,6 +36,9 @@ Three, equal, always there, in this order:
 Decided from what the card wears (`displayStatus`), in one exhaustive switch
 (`Lane`). A phase change or going stale never moves a card.
 
+With no sessions at all there are no columns: the board shows the screen it
+shows today, empty or idle, which holds the first-run help.
+
 **Why whose turn and not which stage.** The hook's own state rule, replayed over
 43.5 hours of real agent sessions (7,437 posts), moves a card 38 times per agent
 per working hour with a column for each of planning, coding and testing, and 19
@@ -71,7 +74,8 @@ gap 24, gutters 16.
 - **Needs you** and **Done** put the latest arrival on top, where it lands in
   view. Idle cards are always below done ones.
 - The first time a board is drawn, Needs you and Done are newest `updatedAt`
-  first. After that `updatedAt` orders nothing: it changes with every report.
+  first, and so are cards that arrive in the same update. Otherwise
+  `updatedAt` orders nothing: it changes with every report.
 - Nothing else reorders anything: not a message, a phase, a token count, a
   subagent, or a card going stale.
 
@@ -148,7 +152,8 @@ scaled). Padding 12 at the sides and 8 top and bottom.
    agent mark, **project**, "in web", machine, time, tokens.
 
 **Narrow**, below that width. Padding 12 at the sides, 7 top and 8 bottom.
-1. State glyph and word; at the trailing edge, time and tokens.
+1. State glyph and word, the word down to 0.7 of its size where it must be
+   and never cut; at the trailing edge, time and tokens.
 2. 4, then the name across the whole card, two lines at most.
 3. 4, then the message over the facts line (agent mark, **project**, "in web",
    machine), beside Focus: 50 x 44, its glyph over the word "Focus", 4pt from
@@ -169,8 +174,16 @@ In both:
 - The wait notes ("Waited 2m", "Unseen for 5m") are not drawn. They arrive just
   as a card changes column and leave with its next change, so a card would land
   too tall and then shrink.
-- History, the long-press menu, Focus, Resume and their outcomes, accessibility
-  actions and Voice Control names are unchanged.
+- Resume, where it is offered, has a 44pt line of its own at the foot of the
+  card, leading, above the outcome line, so that its touch area never
+  overlaps Focus's.
+- History, the long-press menu, what Focus and Resume do and their outcomes,
+  accessibility actions and Voice Control names are unchanged.
+
+At the default size a wide card with a name of one line is 87pt tall and one
+with two lines 107.5; a narrow card is 98 and 123. A blocked card's question
+and a card's subagents add to that, and from xS to M narrow Focus's 44pt adds
+1.5 to 4pt.
 
 The usage screen and a session's history are unchanged.
 
@@ -181,9 +194,13 @@ it cannot be read as the columns' headings. Its content does not change: the
 mark, name and session count, then every window's label, percentage, reset and
 bar, with the bars of every agent lined up. Windows take one line above their
 bar where each has at least 290pt (scaled), otherwise two; below 150pt they
-wrap within the row. Two agents take 88pt in landscape and 124 in portrait,
-where two strips took about 146 and 197. A hairline between agents marks two
-separate buttons, each at least 44pt tall. It is always pinned.
+wrap within the row, into as few tracks as keep every agent at its fewest
+lines, so six limits are three over three. Two agents take 88pt in landscape
+and 124 in portrait, where two strips took about 146 and 197. A hairline
+between agents marks two separate buttons, each at least 44pt tall, so three
+agents take 132pt in landscape. A row has 6pt of air above its meters and 9
+below them, which stands the hairline midway between two rows' ink. It is
+always pinned.
 
 ## Motion
 
