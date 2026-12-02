@@ -635,6 +635,10 @@ struct BoardView: View {
         let order = isKanban
             ? places.reading(store.sessions)
             : ReadingOrder.make(sections, arrangement: arrangement, sides: sides, tops: cardTops.edges)
+        let blocks = isKanban ? sight.blocks : nil
+        // The blocked cards the kanban's bar is there for, which it names and
+        // brings: those that cannot be read, Needs you's first and last.
+        let unread = blocks.map { $0.hidden.cards(of: places.columns.first ?? []) }
         var plan = BoardPlan(
             width: width,
             scale: minColumn / BoardArrangement.minColumn,
@@ -647,7 +651,7 @@ struct BoardView: View {
             compactHeight: compactHeight,
             sides: sides,
             places: places,
-            blocks: isKanban ? sight.blocks : nil,
+            blocks: blocks,
             // Nothing opens in place under the phone's rules, whatever the
             // reader opened before the board narrowed — the flag is kept, and
             // a board that widens again finds the card still open.
@@ -655,7 +659,7 @@ struct BoardView: View {
                                             slots: SubtaskSlots.slots(for: arrangement),
                                             expanded: arrangement == .list ? [] : expandedSubtasks),
             order: order,
-            needsYou: NeedsYou.make(order: order, after: barAfter)
+            needsYou: NeedsYou.make(order: order, after: barAfter, unread: unread)
         )
         if isKanban {
             let gate = MoveGate(inFront: shownInFront, lists: store.listMoves, shape: plan.shape, still: reduceMotion)
@@ -1141,8 +1145,9 @@ struct BoardView: View {
     /// This is the other half of "a card keeps its place". Where sections are
     /// drawn, a card that becomes blocked is recoloured where it stands,
     /// which may be a screen down, so the bar is the way to it. On the kanban
-    /// it goes to the top of Needs you, and the bar is the way back there for
-    /// a reader who has scrolled away.
+    /// it goes to the top of Needs you, and the bar brings only the blocked
+    /// cards the reader cannot see: back up there for one who has scrolled
+    /// away, or down the column where it runs past the fold.
     private func pressBar() { barPress() }
 
     /// A press of the bar, holding the parts of this board it touches.

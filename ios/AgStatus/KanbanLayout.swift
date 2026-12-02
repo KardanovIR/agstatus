@@ -436,6 +436,13 @@ struct HiddenCards: Equatable, Sendable {
             let parts = [(above, "above"), (below, "below")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
         }
+
+        /// Which of a column's cards these are, given its cards' ids from the
+        /// top. They stand one under another, so the ones past an edge are
+        /// always its first and its last.
+        func cards(of ids: [String]) -> Set<String> {
+            Set(ids.prefix(above)).union(ids.suffix(below))
+        }
     }
 
     /// The blocked cards, which are Needs you's. The band the needs-you bar
@@ -874,6 +881,33 @@ extension Lane {
         tall[49].subtasks = working("", .blocked, status: .blocked).subtasks
         assert(NeedsYou.make(order: places.resolved(for: tall).reading(tall), after: nil)?.target == "c49",
                "the latest block is named first")
+
+        // While some of them cannot be read, the bar names only those, from
+        // the top and round, and never one the reader can see. It counts
+        // them all, and says Next for another card than the last it brought.
+        let needsYou = places.columns[0]
+        let ends = [needsYou[0], needsYou[needsYou.count - 2], needsYou[needsYou.count - 1]]
+        var shown: [String] = []
+        var last: String?
+        for _ in ends {
+            guard let bar = NeedsYou.make(order: order, after: last, unread: Set(ends)) else { break }
+            assert(bar.face.count == needsYou.count && bar.face.next == (last != nil), "every one counted")
+            shown.append(bar.target)
+            last = bar.target
+        }
+        assert(shown == ends, "only the unread, in reading order")
+        assert(NeedsYou.make(order: order, after: last, unread: Set(ends))?.target == ends[0], "and round to them")
+        assert(NeedsYou.make(order: order, after: needsYou[1], unread: Set(ends))?.target == ends[1],
+               "on from a card the reader brought into view")
+        // The one card out of sight, brought before and out of sight again,
+        // is shown again, not next.
+        let again = NeedsYou.make(order: order, after: ends[0], unread: [ends[0]])
+        assert(again?.target == ends[0] && again?.face.next == false, "the same card is Show")
+        // With every one in view there is no bar, and Magic Tap and the Needs
+        // you heading walk them all.
+        assert(NeedsYou.make(order: order, after: nil, unread: [])?.target == needsYou[0]
+               && NeedsYou.make(order: order, after: needsYou[0], unread: [])?.target == needsYou[1],
+               "none unread: every blocked card")
     }
 
     /// What the headings say, and which frames are none of their news.
@@ -957,6 +991,14 @@ extension Lane {
         assert(below.note == "1 below" && HiddenCards.Edges().note == nil && HiddenCards.Edges().isEmpty, "or none")
         assert(hidden.blocked == above, "the blocked cards are Needs you's")
         assert(HiddenCards(tops: [], line: line, window: window, band: 44).blocked.isEmpty, "no columns yet")
+        // Which cards those are, for the bar to name: the column's first and
+        // its last, the band counted as below.
+        let column = ["a", "b", "c", "d", "e", "f", "g"]
+        let ends = HiddenCards(tops: [[8, 120, 240, 360, 480, 600, 720], [], []], line: line,
+                               window: Span(top: 130, bottom: 730), band: 44).blocked
+        assert(ends == HiddenCards.Edges(above: 2, below: 1) && ends.cards(of: column) == ["a", "b", "g"],
+               "the first and the last")
+        assert(HiddenCards.Edges().cards(of: column).isEmpty && ends.cards(of: []).isEmpty, "or none")
 
         // The band the bar would cover counts as below for a blocked card
         // and for no other: the reader can see one there until the bar comes.

@@ -789,8 +789,12 @@ enum ReadingOrder {
     /// The 'next after' step: the first blocked card after the card `id` in
     /// `order`, round to the first. With `id` nil, or no longer on the board,
     /// the first blocked card of all. With one blocked, that card again.
-    static func nextBlocked(after id: String?, in order: [Session]) -> Session? {
-        func isBlocked(_ session: Session) -> Bool { session.status == .blocked }
+    /// Where `ids` is given, only those blocked cards are stopped at, and the
+    /// walk still goes on from `id`, whichever card that is.
+    static func nextBlocked(after id: String?, in order: [Session], among ids: Set<String>? = nil) -> Session? {
+        func isBlocked(_ session: Session) -> Bool {
+            session.status == .blocked && ids?.contains(session.id) != false
+        }
         guard let id, let index = order.firstIndex(where: { $0.id == id }) else {
             return order.first(where: isBlocked)
         }
@@ -851,12 +855,26 @@ struct NeedsYou: Equatable {
     /// leaves the bar naming the first again, as a board with no press; one
     /// that is still there but no longer blocked is where the walk goes on
     /// from.
-    static func make(order: [Session], after: String?) -> NeedsYou? {
+    ///
+    /// On the kanban, `unread` is the blocked cards that cannot be read
+    /// (`HiddenCards`). While there are any, the bar names and brings only
+    /// those, after the one it brought last and round: it is there for them,
+    /// and a card in plain view needs no bar to be found. It counts every
+    /// blocked card all the same. With none, as everywhere else, it walks
+    /// them all, which is what Magic Tap and the Needs you heading do while
+    /// the kanban has no bar.
+    static func make(order: [Session], after: String?, unread: Set<String>? = nil) -> NeedsYou? {
         let count = order.reduce(0) { $0 + ($1.status == .blocked ? 1 : 0) }
-        guard count > 0, let target = ReadingOrder.nextBlocked(after: after, in: order) else { return nil }
+        guard count > 0,
+              let target = unread.flatMap({ ReadingOrder.nextBlocked(after: after, in: order, among: $0) })
+                ?? ReadingOrder.nextBlocked(after: after, in: order) else { return nil }
         let pressed = after.map { id in order.contains { $0.id == id } } ?? false
         let words = Self.words(for: target)
-        return NeedsYou(face: Face(count: count, name: words.name, place: words.place, next: pressed && count > 1),
+        // Walking every blocked card, a press is always followed by another
+        // one. Walking the unread, it can be the card the bar brought last,
+        // out of sight again and alone, which is Show again and not Next.
+        return NeedsYou(face: Face(count: count, name: words.name, place: words.place,
+                                   next: pressed && count > 1 && target.id != after),
                         target: target.id)
     }
 
