@@ -42,8 +42,6 @@ struct SessionCardView: View {
     /// read this, never the bare status.
     private var display: DisplayStatus { session.displayStatus }
 
-    private var statusColor: Color { Theme.color(for: display) }
-
     /// At an accessibility text size, a card narrower than one board column
     /// stacks: its status on a line of its own above the text, Focus under it.
     ///

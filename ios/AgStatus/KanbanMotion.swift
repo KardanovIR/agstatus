@@ -1223,10 +1223,7 @@ private final class MarkView: UIView {
                 edge.removeAnimation(forKey: Self.change)
                 if showing > 0 { play([showing, 0], at: [0, 1], for: KanbanMotion.markLoss, after: 0, as: Self.loss) }
             case .mark(let values, let times, let duration):
-                // From the frame that draws the change, as the roll is: begun
-                // as this pass is made, it ran ahead of the word by as long as
-                // the pass took, 40 ms in the simulator.
-                play(values, at: times, for: duration, after: nil, as: Self.change)
+                play(values, at: times, for: duration, after: 0, as: Self.change)
                 rose = CardFlights.now
             }
             return
@@ -1266,8 +1263,7 @@ private final class MarkView: UIView {
     private static let change = "change"
 
     /// The opacity itself stays at nothing, so there is nothing to put back.
-    /// `wait` is from now; nil starts it as the pass is committed.
-    private func play(_ values: [Float], at times: [Double], for duration: TimeInterval, after wait: TimeInterval?,
+    private func play(_ values: [Float], at times: [Double], for duration: TimeInterval, after wait: TimeInterval,
                       as key: String) {
         let animation = CAKeyframeAnimation(keyPath: #keyPath(CALayer.opacity))
         animation.values = values
@@ -1278,7 +1274,7 @@ private final class MarkView: UIView {
             to < from ? CAMediaTimingFunction(controlPoints: 0.4, 0, 0.2, 1) : CAMediaTimingFunction(name: .easeOut)
         }
         animation.duration = duration
-        if let wait { animation.beginTime = edge.convertTime(CACurrentMediaTime(), from: nil) + wait }
+        animation.beginTime = edge.convertTime(CACurrentMediaTime(), from: nil) + wait
         edge.add(animation, forKey: key)
     }
 }
