@@ -99,6 +99,13 @@ enum KanbanMotion {
     static let come: TimeInterval = 0.50
     static let comeScale: Double = 0.95
     static let comeDrop: CGFloat = 10
+    /// It fades in from next to nothing, not from nothing. Fainter than about
+    /// this, a card is not drawn at all, and its contents were drawn in the
+    /// frame in which it first got this far, about 200 ms after the update, as
+    /// the cards around it parted: 16 to 24 ms of the main thread in the
+    /// simulator, which held them still for a frame. From here it is drawn
+    /// with the update, in whose frame nothing moves yet.
+    static let comeOpacity: Double = 0.02
     /// A card that goes fades, and then its gap closes. In between, the board
     /// lets go of the card's views, and counts its cards again, each in a
     /// frame of its own, about 170 and 250 ms after the update, that took 11
@@ -896,7 +903,7 @@ private struct Comes: ViewModifier {
         content
             .animation(Self.animation) {
                 $0
-                    .opacity(isHere ? 1 : 0)
+                    .opacity(isHere ? 1 : KanbanMotion.comeOpacity)
                     .modifier(Settles(left: isHere ? 0 : 1).ignoredByLayout())
             }
             .onAppear { isHere = true }
