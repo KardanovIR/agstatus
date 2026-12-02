@@ -444,6 +444,7 @@ private struct ReadingStrip<Cell: View>: View {
     let landed: (Int) -> Void
 
     @Environment(\.displayScale) private var scale
+    @Environment(\.cardFlights) private var flights
     /// How many lines the strip has risen: what the roll animates. The
     /// newest reading is at rest when this is its place on the strip.
     @State private var risen = 0.0
@@ -474,7 +475,25 @@ private struct ReadingStrip<Cell: View>: View {
             risen = newest
         } completion: {
             count.running -= 1
-            if count.running == 0 { landed(epoch) }
+            settle()
+        }
+    }
+
+    /// Every roll on the strip has landed: it goes, but not while a card is
+    /// in flight. Taking it off is a pass of the main thread, 18 to 31 ms in
+    /// the simulator, some 0.5 s after the change: in the middle of a flight,
+    /// the card it was on or another, it once held the card still for 48 ms
+    /// and then jumped it 59pt, as a removal did (`HeldFrames.release`). At
+    /// rest the strip draws the reading exactly as the card does, so it can
+    /// stay until the cards have landed, and a roll that comes meanwhile keeps
+    /// it.
+    private func settle() {
+        guard count.running == 0 else { return }
+        guard let flights, flights.inFlight else { return landed(epoch) }
+        let wait = flights.landing - CardFlights.now
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(wait), tolerance: .milliseconds(4))
+            settle()
         }
     }
 }
