@@ -592,9 +592,9 @@ enum ReadingMark {
 
     /// From `was` to `now`, with the card where it stood. `landing` and
     /// `reading` are whether a landing mark, or a mark for a change in place,
-    /// is due or showing; `showing` how strong a mark is drawn now; `since`
-    /// how long since the card's edge last rose (a landing counts); and
-    /// `increased` Increase Contrast.
+    /// is due or showing (`dueOrShowing`); `showing` how strong a mark is
+    /// drawn now; `since` how long since the card's edge last rose (a landing
+    /// counts); and `increased` Increase Contrast.
     static func plan(was: DisplayStatus, now: DisplayStatus, change: ReadingChange, landing: Bool,
                      reading: Bool, showing: Float, since: TimeInterval, increased: Bool) -> Plan {
         guard was != now else { return .none }
@@ -614,6 +614,17 @@ enum ReadingMark {
         return .mark(values: [0, 0, peak, peak, 0],
                      times: [0, ReadingMotion.markWait / length, rise / length, fall / length, 1],
                      duration: length)
+    }
+
+    /// Whether a mark that begins at `begin` and lasts `duration` is due or
+    /// showing at `now`, on the edge's own clock: due until it begins,
+    /// showing until it ends, and over from then on. By its times, and not by
+    /// whether the edge still holds it: Core Animation takes a mark that has
+    /// ended off the layer only when it next comes to the layer, which can be
+    /// seconds later, and a landing mark long gone kept the first change in
+    /// place after it unmarked.
+    static func dueOrShowing(begin: TimeInterval, lasting duration: TimeInterval, at now: TimeInterval) -> Bool {
+        now < begin + duration
     }
 
     /// Whether a mark that is drawn takes its new ink over the colours' time,
@@ -837,6 +848,26 @@ enum KanbanReading {
                && heldFor < KanbanMotion.markHeld, "Reduce Motion: at once, held, shorter than a landing's")
         guard case .mark(let raised, _, _) = plan(increased: true) else { return assertionFailure("IC's mark") }
         assert(raised.max() == ReadingMotion.markPeakIncreased, "Increase Contrast")
+
+        // Due or showing by its own times, as `MarkView` asks it of each mark
+        // it has played: a landing mark is due as its card sets off, then
+        // shows, then is over, however long the layer keeps it. So the first
+        // change in place after it is marked once two seconds have passed
+        // since it rose, and under Reduce Motion once its three seconds are.
+        let rises = KanbanMotion.mark, lasts = KanbanMotion.markRise + KanbanMotion.markFall
+        let landing = { (now: TimeInterval) in ReadingMark.dueOrShowing(begin: rises, lasting: lasts, at: now) }
+        assert(landing(0) && landing(rises + lasts / 2) && !landing(rises + lasts) && !landing(rises + 3 * lasts),
+               "a landing mark is due, then showing, then over")
+        let first = rises + ReadingMotion.markApart
+        assert(plan(landing: landing(first - 0.5), since: first - 0.5 - rises) == .none
+               && plan(landing: landing(first), since: first - rises) != .none
+               && plan(landing: landing(first + 1), since: first + 1 - rises) != .none,
+               "the first change in place after a landing is marked, two seconds after it rose")
+        let markHeld = KanbanMotion.markHeld
+        let stays = { (now: TimeInterval) in ReadingMark.dueOrShowing(begin: 0, lasting: markHeld, at: now) }
+        assert(plan(.planning, .coding, .marked, landing: stays(markHeld - 0.5), since: markHeld - 0.5) == .none
+               && plan(.planning, .coding, .marked, landing: stays(markHeld + 0.5), since: markHeld + 0.5) != .none,
+               "and under Reduce Motion once the landing mark is over")
 
         // A burst, frame by frame: changes at 0, 0.6 and 1.4 s, the mark's
         // opacity as Core Animation would draw it. One onset.

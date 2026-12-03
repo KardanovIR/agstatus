@@ -1213,8 +1213,8 @@ private final class MarkView: UIView {
             guard let was, was != state else { return }
             let showing = edge.presentation()?.opacity ?? 0
             switch ReadingMark.plan(was: was, now: state, change: change,
-                                    landing: edge.animation(forKey: Self.landing) != nil,
-                                    reading: edge.animation(forKey: Self.change) != nil, showing: showing,
+                                    landing: dueOrShowing(Self.landing),
+                                    reading: dueOrShowing(Self.change), showing: showing,
                                     since: CardFlights.now - rose,
                                     increased: traitCollection.accessibilityContrast == .high) {
             case .none:
@@ -1261,6 +1261,16 @@ private final class MarkView: UIView {
     private static let loss = "loss"
     private static let landing = "landing"
     private static let change = "change"
+
+    /// Whether the mark played as `key` is due or showing, by its own times
+    /// (`ReadingMark.dueOrShowing`): `play` always sets when it begins. One
+    /// taken off, as a card sets off again or a change is drawn at once, is
+    /// neither.
+    private func dueOrShowing(_ key: String) -> Bool {
+        guard let mark = edge.animation(forKey: key) else { return false }
+        return ReadingMark.dueOrShowing(begin: mark.beginTime, lasting: mark.duration,
+                                        at: edge.convertTime(CACurrentMediaTime(), from: nil))
+    }
 
     /// The opacity itself stays at nothing, so there is nothing to put back.
     private func play(_ values: [Float], at times: [Double], for duration: TimeInterval, after wait: TimeInterval,
