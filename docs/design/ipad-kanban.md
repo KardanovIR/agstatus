@@ -473,7 +473,14 @@ mark's own line, so a card has one mark at a time, and it is never red: a card
 that is blocked has always flown to Needs you, and is marked where it lands. It
 rises at most once in two seconds on a card, a landing included. A change that
 comes while a mark shows only gives it the new ink, over the colours' time, so a
-burst of flips is one glint and never a flicker. Under Increase Contrast the
+burst of flips is one glint and never a flicker. Whether a mark is due or
+showing is asked of its own times, when it begins and how long it lasts, and
+never of whether its layer still holds it: Core Animation takes a finished mark
+off the layer only when it next comes to the layer, which can be seconds later.
+Asked the other way, a landing mark long gone passed for one still showing: the
+first change in place in the seconds after a card landed (3 and 4 s after, in
+the simulator) had its roll and no mark, and under Reduce Motion nothing at all.
+Under Increase Contrast the
 edges are brighter and the same ink over them says less: the mark is 70%, the
 most it can be and still say less than a landing does (two thirds of the
 landing mark's step; a DEBUG table derives both from the palette).
@@ -525,6 +532,7 @@ update; the frame probes sit on the strip's own readings and on the mark's layer
 | At rest | the strip is gone 435-536 ms after the update, or once the cards in flight have landed (790-840 ms beside a move); the card draws its own badge |
 | The mark | first lit 189-243 ms, at 0.550 (0.700 under Increase Contrast) at 305-360 ms, gone by 978-1026 ms; one rise, no dips |
 | A burst, 0, 0.6 and 1.4 s | three clean rolls, one mark |
+| After a landing | the first change in place 3 or 4 s after the update that landed the card rises once, as strong as any other's, and under Reduce Motion at once; so does the first phase change after a new prompt on a real stream. Measured on film and with the probe's frame sampling off: reading the mark's layer on every frame tidies a finished mark away, which hid that it had none |
 | A burst, 0, 150 and 300 ms | the two later changes wait for the first roll and are rolled as one, to the latest, added to the strip in the pass that applies them: the strip stops through that pass and goes on, no frame more than 1.3 to 2.1pt short of its pace and none faster than its top. On the time's clock that frame was 0.7 to 9.1pt short (two builds, eight runs). With nothing held, the same burst stalls the strip 4pt |
 | A change added to a rolling strip, with a move | 1.9 to 2.8pt (held, the move in the same release) and 0.7 to 2.9pt (the move as the rest of a split update); 6.2 to 21pt on the time's clock |
 | An update split in two | the cards it moves set off 38 to 84 ms after its first half (85 with fifty cards); in 13 runs no frame of the first half's roll or of theirs was held more than 0.08pt, but one the simulator dropped (1.6pt) |
