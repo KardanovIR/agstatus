@@ -348,8 +348,8 @@ one), neighbours that make room for it, and one mark where it lands.
 
 **Only what is live, and in front of the reader, moves.** A launch, a reconnect,
 a pull to refresh, a card put back, a rotation, a resize or a change of text size
-is drawn at once. Several cards changing together start 70 ms apart, Needs you's
-first (four steps at most).
+is drawn at once, whatever it changes. Several cards changing together start
+70 ms apart, Needs you's first (four steps at most).
 
 **Reduce Motion:** no travel, lift, arc, ripple or roll. The card is in its new
 place at once, whether it changed column or moved within one, and the mark on
@@ -504,14 +504,16 @@ simulator the cards it moves set off 38 to 84 ms after its first half, with no
 frame of either roll held more than 0.08pt but where the simulator dropped one.
 A tap on Focus or Resume asks about flights only.
 
-**When nothing rolls.** A launch, a reconnect, a list that moves a card, a
-rotation, a resize or a change of text size: the reading is drawn, a strip that
-was rolling goes in that pass, and a mark that was due goes with it. A list that
-moves no card is live, and rolls, as its colours already eased. Going stale is
-drawn, and a stale reading never rolls: one that wakes into another state is
-drawn, and marked. Under Reduce Motion nothing rolls; the mark is there at once
-for 1.6 s and goes back over 0.4. Off the kanban, on the phone's card and on the
-stacked board at the accessibility sizes, the reading is drawn exactly as before.
+**When nothing rolls.** A launch, a reconnect, a list (a pull to refresh, a card
+put back), a rotation, a resize or a change of text size: the reading is drawn,
+a strip that was rolling goes in that pass, and a mark that was due goes with it.
+A list is drawn whatever it changes, a card's new state where it stands and its
+colours included: it is the board catching up, not news. So is a reconnect's
+snapshot, which comes before the board is live again. Going stale is drawn, and
+a stale reading never rolls: one that wakes into another state is drawn, and
+marked. Under Reduce Motion nothing rolls; the mark is there at once for 1.6 s
+and goes back over 0.4. Off the kanban, on the phone's card and on the stacked
+board at the accessibility sizes, the reading is drawn exactly as before.
 
 **Measured,** in the 11-inch simulator at 60 Hz, -O with DEBUG on, from the
 update; the frame probes sit on the strip's own readings and on the mark's layer.
@@ -526,7 +528,6 @@ update; the frame probes sit on the strip's own readings and on the mark's layer
 | A burst, 0, 150 and 300 ms | the two later changes wait for the first roll and are rolled as one, to the latest, added to the strip in the pass that applies them: the strip stops through that pass and goes on, no frame more than 1.3 to 2.1pt short of its pace and none faster than its top. On the time's clock that frame was 0.7 to 9.1pt short (two builds, eight runs). With nothing held, the same burst stalls the strip 4pt |
 | A change added to a rolling strip, with a move | 1.9 to 2.8pt (held, the move in the same release) and 0.7 to 2.9pt (the move as the rest of a split update); 6.2 to 21pt on the time's clock |
 | An update split in two | the cards it moves set off 38 to 84 ms after its first half (85 with fifty cards); in 13 runs no frame of the first half's roll or of theirs was held more than 0.08pt, but one the simulator dropped (1.6pt) |
-| A list in mid-roll | live (it moves no card), it is drawn in the roll: 1.6pt (6.9 on the time's clock) |
 | Carried cards | the strip rolls on its card exactly as in place; the landing mark alone, in full ink |
 | A change held for a landing | rolls as the card lands; the landing mark takes the new ink as it rises, and no second mark comes |
 | Reduce Motion | no strip; the mark at 0.55 at once, gone at 1.97 s |
