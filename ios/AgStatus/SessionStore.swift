@@ -160,20 +160,24 @@ final class SessionStore {
     /// blocked.
     @ObservationIgnored private(set) var standingBlocks = StandingBlocks()
 
-    /// How many times a list has changed which card stands where on the
-    /// kanban: a snapshot, a fetch, a card put back, a seed. That is the board
-    /// catching up, not news, so whatever a list changes is drawn at once
-    /// (`MoveGate`), where a frame of the stream moves its card.
+    /// How many times a list has changed the kanban's cards: a snapshot, a
+    /// fetch, a card put back, a seed. That is the board catching up, not
+    /// news, so whatever a list changes is drawn at once (`MoveGate`): the
+    /// cards it moves, and the ones it changes where they stand, whose
+    /// readings would otherwise roll and whose edges would be marked, as a
+    /// frame of the stream moves its card and rolls its reading.
     ///
-    /// Only a list that does move, bring or take a card counts. The board
+    /// Only a list that changes a card counts (`changesCards`). The board
     /// looks at this when it is next drawn, and a list that changed nothing
     /// would not have it drawn: counted, a pull to refresh with nothing new
-    /// would keep the next live move still. A dismissal is the reader's own
-    /// act, and its gap closes as any other does.
+    /// would keep the next live change still. One that changes a card has
+    /// the board drawn in its own pass, since the cards are observed. A
+    /// dismissal is the reader's own act, and its gap closes as any other
+    /// does.
     ///
     /// Not observed: it changes only with `sessions`, and only the kanban
     /// reads it, as it draws them.
-    @ObservationIgnored private(set) var listMoves = 0
+    @ObservationIgnored private(set) var listChanges = 0
 
     /// The frames waiting for the kanban's cards in flight to land
     /// (`HeldFrames`), and the wait itself.
@@ -1384,17 +1388,27 @@ final class SessionStore {
     }
 
     /// `setSessions` for a list that brings the board up to date — all of
-    /// them but a dismissal, which is the reader's own act. What it moves on
-    /// the kanban is drawn at once (`listMoves`).
+    /// them but a dismissal, which is the reader's own act. What it changes
+    /// on the kanban is drawn at once (`listChanges`).
     private func catchUp(to list: [Session]) {
         noteList(list)
         setSessions(list)
     }
 
-    /// Counts `list`, if the kanban would put any card somewhere new for it
-    /// (`listMoves`). Before it replaces the cards.
+    /// Counts `list`, if it changes any of the kanban's cards
+    /// (`listChanges`). Before it replaces the cards.
     private func noteList(_ list: [Session]) {
-        if Self.movesCards(from: sessions, to: list) { listMoves += 1 }
+        if Self.changesCards(from: sessions, to: list) { listChanges += 1 }
+    }
+
+    /// Whether `new`, taking the place of `old`, changes the cards at all:
+    /// it brings, takes or moves one (`movesCards`), or changes one where it
+    /// stands. Its state, which a live pass would roll and mark; its time,
+    /// which can wake it from stale and ease its colours back; or only its
+    /// words. A list brings none of it as news, and one that changes anything
+    /// has the board drawn in its own pass.
+    nonisolated static func changesCards(from old: [Session], to new: [Session]) -> Bool {
+        old != new
     }
 
     /// Whether the kanban puts a card somewhere new as `new` takes the place

@@ -694,17 +694,17 @@ struct KanbanColumns<Content: View>: View {
 ///   while another screen or a sheet covered it, the app was away or the
 ///   stream was down is played back on the way in. A launch has no earlier
 ///   gate, and a reconnect brings its cards and the live stream in one update;
-/// - no list has moved a card between the two (`SessionStore.listMoves`): a
-///   pull to refresh, or a card put back, arrives on a live stream and is
-///   still the board catching up. A frame that lands in the same update is
-///   drawn with it;
+/// - no list has changed a card between the two (`SessionStore.listChanges`):
+///   a pull to refresh, or a card put back, arrives on a live stream and is
+///   still the board catching up, whether it moves a card or changes one
+///   where it stands. A frame that lands in the same update is drawn with it;
 /// - the board has the same shape in both: turned, resized or in another
 ///   text size, every card is re-cut, and that is drawn (`settles`).
 struct MoveGate<Shape: Equatable>: Equatable {
     /// Whether the board is in front of the reader, on a live stream or in
     /// the demo (`BoardView.shownInFront`).
     let inFront: Bool
-    /// `SessionStore.listMoves` as this pass was drawn.
+    /// `SessionStore.listChanges` as this pass was drawn.
     let lists: Int
     /// `BoardPlan.Shape`.
     let shape: Shape

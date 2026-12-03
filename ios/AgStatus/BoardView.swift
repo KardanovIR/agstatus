@@ -677,7 +677,7 @@ struct BoardView: View {
             needsYou: NeedsYou.make(order: order, after: barAfter, unread: unread)
         )
         if isKanban {
-            let gate = MoveGate(inFront: shownInFront, lists: store.listMoves, shape: plan.shape, still: reduceMotion)
+            let gate = MoveGate(inFront: shownInFront, lists: store.listChanges, shape: plan.shape, still: reduceMotion)
             plan.gate = gate
             plan.isLive = gate.isLive(since: drawnGate)
             plan.moves = gate.moves(since: drawnGate)

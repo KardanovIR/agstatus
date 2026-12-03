@@ -837,12 +837,14 @@ extension Lane {
         assert(places.columns == [[], [], []] && places.slots.isEmpty, "an empty board")
     }
 
-    /// The order of each column through cards that leave and come back, and
-    /// which lists the store counts (`SessionStore.movesCards`).
+    /// The order of each column through cards that leave and come back,
+    /// which lists move cards (`SessionStore.movesCards`), and which the
+    /// store counts (`SessionStore.changesCards`).
     private static func verifyLists() {
         let board = [card("a", .coding, at: 1), card("b", .blocked, at: 2), card("c", .blocked, at: 3),
                      card("d", .done, at: 4), card("e", .done, at: 5), card("f", .coding, at: 6)]
         func moves(_ new: [Session]) -> Bool { SessionStore.movesCards(from: board, to: new) }
+        func counts(_ new: [Session]) -> Bool { SessionStore.changesCards(from: board, to: new) }
         var places = ColumnPlaces().resolved(for: board)
         // "b" is answered and blocked again, so that it has been lifted.
         var answered = board
@@ -864,6 +866,7 @@ extension Lane {
             assert(back.generation == places.generation + 2, "each a change of order")
             // The store counts the putting back; a dismissal goes round it.
             assert(SessionStore.movesCards(from: without, to: board) && moves(without), "both change the columns")
+            assert(SessionStore.changesCards(from: without, to: board), "and the putting back is counted")
         }
         // One dismissed there, that then posts again, is another session
         // under the same id: the latest to arrive, and not lifted.
@@ -879,8 +882,11 @@ extension Lane {
         let returned = gone.resolved(for: elsewhere)
         assert(returned.columns[2] == ["c", "e", "d"] && returned.lift(of: "c") == 0, "not a move from anywhere")
 
-        // A list that changes nothing about where cards stand does not
-        // count, whatever else it brings.
+        // A list that changes nothing about where cards stand moves none,
+        // whatever else it brings. The store counts it all the same: what it
+        // changes where a card stands is the board catching up too, and a
+        // reading rolled or an edge marked for it would play that back as
+        // news.
         var fetched = board
         for index in fetched.indices {
             fetched[index].message = "Editing src/auth/token.ts"
@@ -891,7 +897,20 @@ extension Lane {
         fetched[0].status = .testing
         assert(!moves(board) && !moves(fetched), "a list that moves no card")
         assert(places.resolved(for: fetched) == places, "which the columns agree with")
-        // One that moves, brings, takes or files a card does.
+        var phase = board
+        phase[5].status = .planning
+        var said = board
+        said[3].message = "Turn finished"
+        var later = board
+        later[0].updatedAt += 1_000
+        for (list, why) in [(fetched, "a fetch"), (phase, "a change of state in place"), (said, "a message"),
+                            (later, "a later report, which can wake a stale card")] {
+            assert(!moves(list) && counts(list), "\(why): no card moves, and the list is counted")
+        }
+        // One the same as the board is not: it has the board drawn in no
+        // pass, and counted, it would keep the next live change still.
+        assert(!counts(board), "a list that changes nothing")
+        // One that moves, brings, takes or files a card does both.
         var filed = board
         filed[0].homeProject = "web"
         var rested = board
@@ -902,7 +921,7 @@ extension Lane {
                             ([card("new", .coding, at: 9)] + board, "a new card"),
                             (board.filter { $0.id != "a" } + [card("new", .coding)], "one for another"),
                             ([], "a cleared board")] {
-            assert(moves(list), why)
+            assert(moves(list) && counts(list), why)
             assert(places.resolved(for: list).generation == places.generation + 1, "\(why), which the columns agree with")
         }
         // Several missed moves land with the newest report on top.
@@ -1189,7 +1208,7 @@ extension Lane {
         assert(!draw(gate(lists: 1)) && draw(gate(lists: 1)), "and on the way back")
         // A pull to refresh, or a card put back, on a live stream. A frame in
         // the same update is drawn with it, and the next one moves. A list
-        // that moved no card is not counted, so it holds nothing back.
+        // that changed no card is not counted, so it holds nothing back.
         assert(!draw(gate(lists: 2)) && draw(gate(lists: 2)), "a list, then a live frame")
         assert(!draw(gate(lists: 4)) && draw(gate(lists: 4)), "two lists in one update")
         // Turned, resized, or in another text size, with a frame in the same
