@@ -2199,11 +2199,11 @@ extension SessionStore {
         board.frame(card("a", .coding, "2"))
         assert(said(board) == "2" && board.held.isEmpty, "past due")
 
-        // Off the kanban there is no landing, and nothing waits.
+        // Nothing in flight and nothing rolling: nothing waits.
         board = inFlight()
         board.landing = 0
         board.frame(card("a", .coding, "1"))
-        assert(said(board) == "1" && board.held.isEmpty, "no kanban, no waiting")
+        assert(said(board) == "1" && board.held.isEmpty, "nothing to wait for, no waiting")
         assert(board.held.remaining(landing: 0, at: 0) == nil, "and nothing to wait out")
 
         // And any run of frames, removals, lists, dismissals and flights, in

@@ -426,6 +426,8 @@ struct BoardView: View {
         .onChange(of: plan.gate, initial: true) { _, gate in
             drawnGate = gate
         }
+        // The list's and the stacked board's gate (`BoardPlan.cardGate`),
+        // stored for the same reason. On the kanban it stays nil.
         .onChange(of: plan.cardGate, initial: true) { _, gate in
             drawnCardGate = gate
         }

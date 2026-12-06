@@ -1,8 +1,10 @@
 # The iPad board as a kanban board
 
-Status: **prototype, on `claude/ipad-kanban`.** iPad only. The iPhone's list, an
-iPad narrow enough to show that list, Android, the web and the server are
-unchanged.
+Status: **prototype, on `claude/ipad-kanban`.** The kanban is the iPad's alone.
+The phone's card, on the iPhone's list, on an iPad narrow enough to show that
+list and on the iPad's stacked board, takes the kanban's reading and mark
+([Status changes on the iPhone](iphone-status-motion.md)). Android, the web and
+the server are unchanged.
 
 The owner, 2026-12-01: "Let's change the flow so it's going to be a kanban board
 of tasks by agents, cards should go from one state to another on iPad. on
@@ -171,8 +173,9 @@ blocked card, as before. Announcements do not change.
 
 ## Cards
 
-The phone's card is unchanged. `LaneCard`, from the environment, switches on
-the kanban's two forms. Its default, `.none`, is today's card everywhere else.
+The phone's card keeps its layout, and since the iPhone's port it rolls and
+marks as the kanban's does. `LaneCard`, from the environment, switches on the
+kanban's two forms. Its default, `.none`, is the phone's card everywhere else.
 
 **Wide**, where a column is at least `minColumn` (340pt at the default text size,
 scaled). Padding 12 at the sides and 8 top and bottom.
@@ -525,7 +528,8 @@ marked. Under Reduce Motion nothing rolls; the mark is there at once for 1.6 s
 and goes back over 0.4. Off the kanban, on the phone's card and on the stacked
 board at the accessibility sizes, the same reading rolls and the same mark is
 drawn, and a change the kanban would carry to another column is marked in full
-ink where the card stands ([Status changes on the iPhone](iphone-status-motion.md)).
+ink where the card stands, except a change into BLOCKED, which is left to the
+needs-you bar ([Status changes on the iPhone](iphone-status-motion.md)).
 
 **Measured,** in the 11-inch simulator at 60 Hz, -O with DEBUG on, from the
 update; the frame probes sit on the strip's own readings and on the mark's layer.

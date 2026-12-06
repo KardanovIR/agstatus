@@ -14,7 +14,8 @@
 //  The phone's card takes the same reading and the same mark off the kanban,
 //  on the list and on the stacked board at the accessibility sizes, where no
 //  card is carried: a change of turn, one the kanban would carry to another
-//  column, is marked in full ink where the card stands (`ReadingMark.inPlace`).
+//  column, is marked in full ink where the card stands (`ReadingMark.inPlace`),
+//  but a change into BLOCKED is left to the needs-you bar.
 //  docs/design/iphone-status-motion.md has that summary.
 //
 

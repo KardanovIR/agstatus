@@ -12,7 +12,8 @@ word in one frame, and its colours did not move at all. It now takes the
 kanban's own reading and mark, and one thing the kanban never needs: off the
 kanban no card is carried, since a frame replaces a card where it stands and
 sections never sort by state, so a change the kanban would carry to another
-column is marked in full ink where the card stands.
+column is marked in full ink where the card stands, except a change into
+BLOCKED, which is left to the needs-you bar.
 
 ## What the reader sees
 
@@ -45,8 +46,9 @@ The terms are the kanban's:
 
 At rest the card is as it was, but for one thing: the word alone gives the
 badge its line on every card, as on the kanban, so TESTING, whose glyph is
-taller than its word, no longer moves the name and Focus by a fraction of a
-point. VoiceOver hears nothing new: the badge and the mark are hidden from it,
+taller than its word, no longer moves the name and Focus: by 0.5pt at the
+default size and 2pt at AX5 on the SE (at AX3, IDLE, BLOCKED and DONE moved
+them by 0.17pt too). VoiceOver hears nothing new: the badge and the mark are hidden from it,
 and only a new block is announced.
 
 ## The numbers
