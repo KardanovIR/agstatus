@@ -243,28 +243,19 @@ struct SessionCardView: View {
         .transaction(value: stale) { $0.animation = nil }
     }
 
-    /// The kanban's surface and edge ease to the next state's colours. On any
-    /// other board they are drawn as they always were.
-    @ViewBuilder
+    /// The surface and edge ease to the next state's colours in a pass that
+    /// moves, on the kanban, the list and the stacked board alike (`eases`).
+    /// In any other pass, and where no board says, they are drawn at once.
     private func surface(stale: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
         let colour = Theme.cardSurface(for: display, stale: stale)
-        if lane == .none {
-            shape.fill(colour)
-        } else {
-            shape.eases(to: colour, isStale: stale)
-        }
+        return shape.eases(to: colour, isStale: stale)
     }
 
-    @ViewBuilder
     private func edge(stale: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
         let colour = Theme.cardEdge(for: display, stale: stale)
-        if lane == .none {
-            shape.strokeBorder(colour)
-        } else {
-            shape.strokeBorder().eases(to: colour, isStale: stale)
-        }
+        return shape.strokeBorder().eases(to: colour, isStale: stale)
     }
 
     private func isStale(at now: Date) -> Bool { Self.isStale(session, at: now) }
@@ -378,7 +369,12 @@ struct SessionCardView: View {
     private func columnFace(now: Date, stale: Bool) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
             if stacked {
-                statusBadge(stale: stale)
+                // Every reading is laid out in the line's full width, as the
+                // one at rest is.
+                RollingReading(reading: CardReading(state: display, stale: stale), edge: .leading, room: .line) {
+                    statusBadge($0.state, stale: $0.stale)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             nameAndMessage
                 // The height its width needs, whatever height it is offered.
@@ -1144,7 +1140,18 @@ struct SessionCardView: View {
     /// the rail keeps a clean edge whatever the length of the status word.
     private func rail(stale: Bool) -> some View {
         VStack(alignment: .trailing, spacing: Theme.Space.xs) {
-            statusBadge(stale: stale)
+            // A reading that rolls in (`RollingReading`), at the rail's
+            // trailing edge, at its own width in a frame the rail's width: a
+            // wider reading going out overflows on the leading side, whole,
+            // into the gap the window reaches over. In a frame that grew to
+            // the word, the strip pushed it out on the trailing side and the
+            // window cut it ("PLANNIN").
+            RollingReading(reading: CardReading(state: display, stale: stale), edge: .trailing,
+                           room: .rail(hosted: session.host != nil)) {
+                statusBadge($0.state, stale: $0.stale)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+            }
 
             if session.host != nil {
                 FocusControl(session: session)
@@ -1190,9 +1197,8 @@ struct SessionCardView: View {
         statusBadge(display, stale: stale)
     }
 
-    /// The badge for `state`, which on the kanban is a reading that rolls in
-    /// as the card's state changes, and the one it rolls out from
-    /// (`RollingReading`). Everywhere else it is the card's own.
+    /// The badge for `state`: on every board a reading that rolls in as the
+    /// card's state changes, and the one it rolls out from (`RollingReading`).
     private func statusBadge(_ state: DisplayStatus, stale: Bool) -> some View {
         let leads = stacked || lane == .narrow
         return HStack(spacing: 3) {
@@ -1211,10 +1217,10 @@ struct SessionCardView: View {
                 }
             }
             .font(.caption2.weight(.semibold))
-            // On the kanban the word alone gives the badge its height. The
+            // The word alone gives the badge its height, on every card. The
             // glyphs are of several heights and testing's is taller than the
             // word, so a card would change height with its phase.
-            .frame(height: lane == .none ? nil : 0)
+            .frame(height: 0)
             Text(state.label.uppercased())
                 .font(.caption2.weight(.semibold))
                 .kerning(0.5)
@@ -1408,9 +1414,10 @@ private struct FocusControl: View {
     }
 
     @Environment(SessionStore.self) private var store
-    /// The kanban's cards in flight, which a tap asks about as it lands; nil
-    /// off the kanban (`CardFlights`). The same object for as long as the
-    /// kanban shows, so holding it never runs this again.
+    /// The kanban's cards in flight, which a tap asks about as it lands
+    /// (`CardFlights`); off it the board's readings, which never fly, so a tap
+    /// there always goes. The same object for as long as the board shows, so
+    /// holding it never runs this again.
     @Environment(\.cardFlights) private var flights
     let session: Session
     var part = Part.rail
