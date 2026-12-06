@@ -11,20 +11,25 @@
 //  where it lands instead (KanbanMotion.swift). The reasons are beside each
 //  piece; docs/design/ipad-kanban.md has the summary.
 //
-//  Only the kanban's two card forms use any of it. The phone's card, and the
-//  stacked board at the accessibility sizes, draw their reading as they
-//  always did, and off the kanban nothing rolls (`readingChange`).
+//  The phone's card takes the same reading and the same mark off the kanban,
+//  on the list and on the stacked board at the accessibility sizes, where no
+//  card is carried: a change of turn, one the kanban would carry to another
+//  column, is marked in full ink where the card stands (`ReadingMark.inPlace`).
+//  docs/design/iphone-status-motion.md has that summary.
 //
 
+#if DEBUG
+import os
+#endif
 import QuartzCore
 import SwiftUI
 import UIKit
 
 // MARK: - When a reading rolls
 
-/// How one pass of the kanban draws a card's new state: rolled, news seen as
-/// it happens; marked, under Reduce Motion, where nothing moves and the
-/// card's edge alone says it; or drawn, as everything that is not live is
+/// How one pass of a board draws a card's new state: rolled, news seen as it
+/// happens; marked, under Reduce Motion, where nothing moves and the card's
+/// edge alone says it; or drawn, as everything that is not live is
 /// (`MoveGate`).
 enum ReadingChange: Equatable, Sendable {
     case drawn, marked, rolled
@@ -39,10 +44,11 @@ private struct ReadingChangeKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// How the kanban draws a change of state in this pass (`ReadingChange`).
-    /// Drawn everywhere else, where nothing rolls. Set with `easesColour`, and
-    /// for the same reason an environment value: it goes down the board only
-    /// when it changes, which is when the board goes live or stops being.
+    /// How the board draws a change of state in this pass (`ReadingChange`).
+    /// Drawn where no board sets it, and nothing rolls there. Set with
+    /// `easesColour`, and for the same reason an environment value: it goes
+    /// down the board only when it changes, which is when the board goes
+    /// live or stops being.
     var readingChange: ReadingChange {
         get { self[ReadingChangeKey.self] }
         set { self[ReadingChangeKey.self] = newValue }
@@ -445,6 +451,9 @@ private struct ReadingStrip<Cell: View>: View {
 
     @Environment(\.displayScale) private var scale
     @Environment(\.cardFlights) private var flights
+    /// The kanban's card form, or `.none` off it, where a roll is set off a
+    /// turn later (`start`).
+    @Environment(\.laneCard) private var lane
     /// How many lines the strip has risen: what the roll animates. The
     /// newest reading is at rest when this is its place on the strip.
     @State private var risen = 0.0
@@ -460,8 +469,18 @@ private struct ReadingStrip<Cell: View>: View {
             .ignoredByLayout())
         .clipShape(ReadingWindow(margin: margin, scale: scale,
                                  leading: edge == .trailing ? ReadingMotion.reach : 1))
-        .onAppear { roll() }
-        .onChange(of: slots.count) { roll() }
+        .onAppear { start() }
+        .onChange(of: slots.count) { start() }
+    }
+
+    /// The roll, set off where the strip asks for it: on the kanban in that
+    /// pass, off it a turn of the main actor later. In a List row a roll set
+    /// off in the pass that drew the strip was taken to its end within a frame
+    /// about half the time (20 of 40 in the simulator); a turn later, 40 of 40
+    /// ran their 0.40 s. The kanban's eager columns never showed it.
+    private func start() {
+        guard lane == .none else { return roll() }
+        Task { @MainActor in roll() }
     }
 
     /// Up to the newest reading. Set off from inside the strip, in an
@@ -470,10 +489,19 @@ private struct ReadingStrip<Cell: View>: View {
     private func roll() {
         let newest = Double(slots.count - 1)
         guard newest > risen else { return }
+        #if DEBUG
+        if lane == .none {
+            let state = slots[slots.count - 1].reading.state.rawValue
+            Logger.kanban.info("strip roll \(epoch) to \(state, privacy: .public)")
+        }
+        #endif
         count.running += 1
         withAnimation(ReadingMotion.animation, completionCriteria: .removed) {
             risen = newest
         } completion: {
+            #if DEBUG
+            if lane == .none { Logger.kanban.info("strip landed \(epoch)") }
+            #endif
             count.running -= 1
             settle()
         }
@@ -575,7 +603,9 @@ private struct ReadingWindow: Shape {
 /// The mark a card's edge takes when its state changes where it stands: the
 /// edge in the new state's ink, at about half the landing mark's strength,
 /// rising once the new reading has landed. Drawn by `MarkView`, on the very
-/// line the landing mark is drawn on, so a card has one mark at a time.
+/// line the landing mark is drawn on, so a card has one mark at a time. Off
+/// the kanban, where nothing is carried, a change of turn takes the landing
+/// mark where the card stands (`inPlace`).
 enum ReadingMark {
     enum Plan: Equatable {
         /// Nothing new: no change of state, a card that is carried (it is
@@ -616,6 +646,32 @@ enum ReadingMark {
                      duration: length)
     }
 
+    /// Off the kanban (the phone's card, the stacked board's), where no card
+    /// is carried: from `was` to `now` where it stands. A change of turn, one
+    /// the kanban would carry to another column (`Lane`), has the landing
+    /// mark's ink and shape, rising as the reading lands from whatever shows,
+    /// so a finish is never less than the phase change before it. A phase
+    /// change has the mark for a change in place (`plan`). A change into
+    /// BLOCKED has none, the needs-you bar being its alarm, and a mark due or
+    /// showing goes.
+    static func inPlace(was: DisplayStatus, now: DisplayStatus, change: ReadingChange, reading: Bool,
+                        showing: Float, since: TimeInterval, increased: Bool) -> Plan {
+        guard was != now else { return .none }
+        if change == .drawn || now == .blocked { return reading ? .fade : .none }
+        guard Lane(was) != Lane(now) else {
+            return plan(was: was, now: now, change: change, landing: false, reading: reading, showing: showing,
+                        since: since, increased: increased)
+        }
+        if change == .marked {
+            return .mark(values: [1, 1, 0], times: [0, 0.9, 1], duration: KanbanMotion.markHeld)
+        }
+        let rise = ReadingMotion.markWait + KanbanMotion.markRise
+        let length = rise + KanbanMotion.markFall
+        let from = min(max(showing, 0), 1)
+        return .mark(values: [from, from, 1, 0], times: [0, ReadingMotion.markWait / length, rise / length, 1],
+                     duration: length)
+    }
+
     /// Whether a mark that begins at `begin` and lasts `duration` is due or
     /// showing at `now`, on the edge's own clock: due until it begins,
     /// showing until it ends, and over from then on. By its times, and not by
@@ -649,6 +705,7 @@ enum KanbanReading {
         verifyStrip()
         verifyBursts()
         verifyMark()
+        verifyInPlace()
         verifyWindow()
         verifyRoom()
         verifyContrast()
@@ -663,7 +720,7 @@ enum KanbanReading {
         assert(ReadingChange(isLive: true, moves: true) == .rolled, "a live pass that moves rolls")
         assert(ReadingChange(isLive: true, moves: false) == .marked, "Reduce Motion marks")
         assert(ReadingChange(isLive: false, moves: false) == .drawn, "what is not live is drawn")
-        assert(EnvironmentValues().readingChange == .drawn, "and off the kanban nothing rolls")
+        assert(EnvironmentValues().readingChange == .drawn, "a card no board gates draws every change")
     }
 
     private static func verifyPlan() {
@@ -886,6 +943,117 @@ enum KanbanReading {
         assert(onsets == 2, "0, 0.6 and 1.4 s are one glint; 3 s is another, and 3.5 s none")
     }
 
+    /// The mark off the kanban, where no card is carried (`ReadingMark.inPlace`):
+    /// a phase as on the kanban, a change of turn as the kanban's landing, from
+    /// whatever shows, and never red.
+    private static func verifyInPlace() {
+        func inPlace(_ was: DisplayStatus, _ now: DisplayStatus, _ change: ReadingChange = .rolled,
+                     reading: Bool = false, showing: Float = 0, since: TimeInterval = .infinity,
+                     increased: Bool = false) -> ReadingMark.Plan {
+            ReadingMark.inPlace(was: was, now: now, change: change, reading: reading, showing: showing,
+                                since: since, increased: increased)
+        }
+        for was in DisplayStatus.allCases {
+            assert(inPlace(was, was) == .none, "\(was): no change, no mark")
+            for now in DisplayStatus.allCases where now != was {
+                assert(inPlace(was, now, .drawn) == .none && inPlace(was, now, .drawn, reading: true) == .fade,
+                       "\(was) to \(now), drawn: no mark, and one due or showing goes")
+                if now == .blocked {
+                    for change in [ReadingChange.rolled, .marked, .drawn] {
+                        assert(inPlace(was, now, change) == .none
+                               && inPlace(was, now, change, reading: true, showing: 0.3) == .fade,
+                               "\(was) to blocked, \(change): never red, and a mark due or showing goes")
+                    }
+                } else if Lane(was) == Lane(now) {
+                    assert(inPlace(was, now) == ReadingMark.plan(was: was, now: now, change: .rolled, landing: false,
+                                                                 reading: false, showing: 0, since: .infinity,
+                                                                 increased: false),
+                           "\(was) to \(now): a phase, marked as on the kanban")
+                } else {
+                    guard case .mark(let values, let times, let duration) = inPlace(was, now) else {
+                        assertionFailure("\(was) to \(now): a turn")
+                        continue
+                    }
+                    let at = times.map { $0 * duration }
+                    assert(values == [0, 0, 1, 0] && times.count == 4 && abs(duration - 1.08) < 1e-9
+                           && zip(at, [0, 0.18, 0.28, 1.08]).allSatisfy { abs($0 - $1) < 1e-9 },
+                           "\(was) to \(now): a turn, in full ink as the reading lands")
+                }
+            }
+        }
+
+        // From a mark that shows, at once after one, under Reduce Motion and
+        // under Increase Contrast.
+        guard case .mark(let from, _, _) = inPlace(.coding, .done, showing: 0.4, since: 0.5) else {
+            return assertionFailure("a turn, whatever shows and however soon")
+        }
+        assert(Array(from.prefix(2)) == [0.4, 0.4] && from.max() == 1, "a turn rises from what shows, to full ink")
+        guard case .mark(let held, let heldTimes, let heldFor) = inPlace(.coding, .done, .marked) else {
+            return assertionFailure("Reduce Motion's turn")
+        }
+        assert(held == [1, 1, 0] && heldTimes == [0, 0.9, 1] && heldFor == KanbanMotion.markHeld
+               && KanbanMotion.markHeld == 3, "Reduce Motion: a landing's mark, at once, held")
+        guard case .mark(let raised, _, _) = inPlace(.coding, .done, increased: true),
+              case .mark(let phase, _, _) = inPlace(.planning, .coding, increased: true) else {
+            return assertionFailure("Increase Contrast's marks")
+        }
+        assert(raised.max() == 1 && phase.max() == ReadingMotion.markPeakIncreased
+               && ReadingMotion.markPeakIncreased == 0.70, "Increase Contrast: a turn in full, a phase at 0.70")
+        assert(inPlace(.done, .planning, since: 1) != .none && inPlace(.planning, .coding, since: 1) == .none,
+               "a phase a second after a turn is not marked")
+
+        // A burst, frame by frame at 120 Hz, the edge as Core Animation would
+        // draw it: a phase, a finish 0.6 s later, a change in Done, back to
+        // work and a phase. Three onsets, the phase's, the finish's and the
+        // return's, and the finish rises from what the phase's mark showed.
+        let changes: [(at: Double, to: DisplayStatus)] = [(0, .coding), (0.6, .done), (1.4, .idle),
+                                                          (3.0, .planning), (3.5, .coding)]
+        var state = DisplayStatus.planning
+        var drawn: (start: Double, values: [Float], times: [Double], duration: Double)?
+        var rose = -Double.infinity
+        var onsets: [Double] = []
+        var finish: Double?
+        var next = 0
+        var curve: [(t: Double, opacity: Double)] = []
+        func shows(_ t: Double) -> Double {
+            drawn.map { opacity(at: t - $0.start, $0.values, $0.times, $0.duration) } ?? 0
+        }
+        for step in 0...600 {
+            let t = Double(step) / 120
+            if next < changes.count, changes[next].at <= t + 1e-9 {
+                let to = changes[next].to
+                next += 1
+                let showing = shows(t)
+                if to == .done { finish = showing }
+                let reading = drawn.map { ReadingMark.dueOrShowing(begin: $0.start, lasting: $0.duration, at: t) }
+                switch inPlace(state, to, reading: reading ?? false, showing: Float(showing), since: t - rose) {
+                case .mark(let values, let times, let duration):
+                    drawn = (t, values, times, duration)
+                    rose = t
+                    onsets.append(t)
+                case .fade:
+                    drawn = nil
+                case .none:
+                    break
+                }
+                state = to
+            }
+            curve.append((t, shows(t)))
+        }
+        assert(onsets.count == 3 && zip(onsets, [0, 0.6, 3.0]).allSatisfy { abs($0 - $1) < 1e-9 },
+               "a phase, the finish 0.6 s after it, and the return to work at 3 s: three marks")
+        let peak = 0.6 + ReadingMotion.markWait + KanbanMotion.markRise
+        if let finish {
+            assert(finish > 0.05, "the phase's mark still shows as the card finishes")
+            assert(curve.filter { $0.t > 0.6 + 1e-9 && $0.t <= peak + 1e-9 }.allSatisfy { $0.opacity >= finish - 1e-9 },
+                   "the finish never dips below what the phase showed")
+            assert(curve.filter { $0.t > 0.6 && $0.t < 0.6 + 1.08 }.map(\.opacity).max() ?? 0 > 0.98,
+                   "and reaches full ink")
+        } else {
+            assertionFailure("the finish")
+        }
+    }
+
     /// A keyframe animation's value at `t`, as `MarkView.play` sets it up:
     /// eased out going up, (0.4, 0, 0.2, 1) going down.
     private static func opacity(at t: Double, _ values: [Float], _ times: [Double], _ duration: Double) -> Double {
@@ -912,13 +1080,18 @@ enum KanbanReading {
         return point((low + high) / 2, y1, y2)
     }
 
-    /// The window at every text size the kanban's cards take, from the fonts
-    /// and glyphs themselves: every glyph inside it, and at every step of a
-    /// roll exactly one word's height of ink in it, never two in one place.
+    /// The window at every text size, on the iPad's 2x screens and the
+    /// phone's 3x ones (the kanban's cards, the phone's, the stacked board's),
+    /// from the fonts and glyphs themselves: every glyph inside it, and at
+    /// every step of a roll exactly one word's height of ink in it, never two
+    /// in one place.
     private static func verifyWindow() {
-        let scale: CGFloat = 2
-        let sizes: [DynamicTypeSize] = [.xSmall, .small, .medium, .large, .xLarge, .xxLarge, .xxxLarge]
-        for size in sizes {
+        var screens: [(scale: CGFloat, size: DynamicTypeSize)] = []
+        for scale: CGFloat in [2, 3] {
+            screens += DynamicTypeSize.allCases.map { (scale, $0) }
+        }
+        for (scale, size) in screens {
+            let at = "\(size) at \(Int(scale))x"
             let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
             let font = ReadingMetrics.font(.caption2, size: size, bold: false)
             let margin = UIFontMetrics(forTextStyle: .caption2).scaledValue(for: ReadingMotion.margin,
@@ -926,13 +1099,13 @@ enum KanbanReading {
             let line = (font.lineHeight * scale).rounded(.up) / scale
             let pitch = ReadingWindow.pitch(line, margin, scale)
             let top = (margin * scale).rounded() / scale
-            assert(abs(pitch - line - 2 * margin) <= 0.5 / scale + 1e-9, "\(size): the pitch is the window")
+            assert(abs(pitch - line - 2 * margin) <= 0.5 / scale + 1e-9, "\(at): the pitch is the window")
             // The glyphs stand centred on the line (`statusBadge`).
             for state in DisplayStatus.allCases {
                 let image = UIImage(systemName: Theme.symbol(for: state),
                                     withConfiguration: UIImage.SymbolConfiguration(font: font))
                 let overhang = ((image?.size.height ?? 0) - line) / 2
-                assert(overhang <= margin - 0.5, "\(size): \(state)'s glyph stands \(overhang)pt out of its line")
+                assert(overhang <= margin - 0.5, "\(at): \(state)'s glyph stands \(overhang)pt out of its line")
             }
             // The capitals of two readings a pitch apart, risen `s` of a line,
             // in the window: never in one place, one cap height between them.
@@ -948,8 +1121,8 @@ enum KanbanReading {
                     let seen = max(0, min(span.upperBound, -top + pitch) - max(span.lowerBound, -top))
                     ink += seen
                 }
-                assert(!spans[0].overlaps(spans[1]), "\(size): two words in one place")
-                assert(abs(ink - font.capHeight) < 0.01, "\(size), \(step)%: one word's height of ink")
+                assert(!spans[0].overlaps(spans[1]), "\(at): two words in one place")
+                assert(abs(ink - font.capHeight) < 0.01, "\(at), \(step)%: one word's height of ink")
             }
         }
     }
@@ -957,10 +1130,13 @@ enum KanbanReading {
     /// Where a wider reading going out fits the window a wide card gives it.
     private static func verifyRoom() {
         let inProgress: [DisplayStatus] = [.planning, .coding, .testing, .working]
-        let wide: [DynamicTypeSize] = [.xSmall, .small, .medium, .large, .xLarge, .xxLarge]
+        let railed: [DynamicTypeSize] = [.xSmall, .small, .medium, .large, .xLarge, .xxLarge, .xxxLarge,
+                                         .accessibility1, .accessibility2]
         // With a machine, every change fits at every size a wide card is
-        // drawn at: the rail is Focus's width.
-        for size in wide {
+        // drawn at, and on to the accessibility sizes where a card wide
+        // enough keeps its rail beside the text (`cardIsColumnWide`): the rail
+        // is Focus's width.
+        for size in railed {
             for old in DisplayStatus.allCases {
                 for new in DisplayStatus.allCases {
                     assert(ReadingPlan.fits([fresh(old)], in: .rail(hosted: true), for: fresh(new), size: size,
@@ -976,6 +1152,18 @@ enum KanbanReading {
             for (old, new) in pairs {
                 assert(ReadingPlan.fits([fresh(old)], in: .rail(hosted: false), for: fresh(new), size: size,
                                         bold: false), "\(size): \(old) to \(new), in place, with no machine")
+            }
+        }
+        // At the default size, with no machine, every change fits but one
+        // from work or BLOCKED into DONE or IDLE, whose wider word going out
+        // the rail would cut: that one is drawn (`ReadingPlan.rolls`).
+        let finished: Set<DisplayStatus> = [.done, .idle]
+        for old in DisplayStatus.allCases {
+            for new in DisplayStatus.allCases {
+                let fits = ReadingPlan.fits([fresh(old)], in: .rail(hosted: false), for: fresh(new), size: .large,
+                                            bold: false)
+                assert(fits == !(finished.contains(new) && !finished.contains(old)),
+                       "\(old) to \(new) at the default size, with no machine")
             }
         }
         // A narrow card's line holds any reading.
@@ -1049,6 +1237,15 @@ enum KanbanReading {
                 assert(alone != stays, "\(from) to \(to) alone: \(stays ? "in place" : "carried")")
                 // Red never changes in place, so no reading mark is red.
                 assert(!stays || (from != .blocked && to != .blocked), "\(from) to \(to): blocked flies")
+                // Off the kanban a card is marked in full ink where the kanban
+                // would carry it, but the red one.
+                var full = false
+                if case .mark(let values, _, _) = ReadingMark.inPlace(was: from, now: to, change: .rolled,
+                                                                      reading: false, showing: 0, since: .infinity,
+                                                                      increased: false) {
+                    full = values.max() == 1
+                }
+                assert(full == (alone && to != .blocked), "\(from) to \(to): full ink off the kanban as it is carried")
             }
         }
         // In Done: the last done card that goes idle stands where it stood,
