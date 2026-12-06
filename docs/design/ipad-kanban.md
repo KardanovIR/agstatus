@@ -520,7 +520,9 @@ snapshot, which comes before the board is live again. Going stale is drawn, and
 a stale reading never rolls: one that wakes into another state is drawn, and
 marked. Under Reduce Motion nothing rolls; the mark is there at once for 1.6 s
 and goes back over 0.4. Off the kanban, on the phone's card and on the stacked
-board at the accessibility sizes, the reading is drawn exactly as before.
+board at the accessibility sizes, the same reading rolls and the same mark is
+drawn, and a change the kanban would carry to another column is marked in full
+ink where the card stands ([Status changes on the iPhone](iphone-status-motion.md)).
 
 **Measured,** in the 11-inch simulator at 60 Hz, -O with DEBUG on, from the
 update; the frame probes sit on the strip's own readings and on the mark's layer.

@@ -1,0 +1,141 @@
+# Status changes on the iPhone and the iPad's stacked board
+
+Status: **prototype, on `claude/iphone-status-motion`**, on top of the iPad's
+kanban (`claude/ipad-kanban`). The phone's card: the list every iPhone draws,
+and an iPad in Split View; and the iPad's stacked board, at the accessibility
+sizes where the kanban does not fit. The kanban, Android, the web and the
+server are unchanged.
+
+The kanban marks every change of state with motion ([Status changes in
+place](ipad-kanban.md#status-changes-in-place)). The phone's card changed its
+word in one frame, and its colours did not move at all. It now takes the
+kanban's own reading and mark, and one thing the kanban never needs: off the
+kanban no card is carried, since a frame replaces a card where it stands and
+sections never sort by state, so a change the kanban would carry to another
+column is marked in full ink where the card stands.
+
+## What the reader sees
+
+The terms are the kanban's:
+
+- **Roll**: the glyph and word rise one line in a window one line tall, over
+  0.40 s on the card's glide. Never two words in one place.
+- **Ease**: the surface and the 1pt edge go to the new state's colours over the
+  same 0.40 s.
+- **Phase**: a change within one of the kanban's columns (planning, coding,
+  testing and working; done and idle). **Turn**: a change between them, which
+  is exactly what the kanban carries (`Lane`).
+- **Live**: the kanban's rule (`MoveGate`), with the width and the text size
+  added, which the board's shape leaves out off the kanban.
+
+| Change | What it does |
+|---|---|
+| A phase (planning to coding, done to idle) | Rolls, eases, and the edge rises to its new ink at 55% (70% under Increase Contrast), once the reading has all but landed. At most one such mark a card every 2 s. Nothing else moves, and the card never changes height. |
+| Into BLOCKED, from anything | Rolls to BLOCKED and eases to red, with **no mark**: the needs-you bar is the alarm, and comes or beats as it always did. A mark due or showing goes in 0.12 s, in the ink it came in. |
+| Out of BLOCKED, or into DONE or IDLE, or a new prompt into work | Rolls, eases, and the edge takes the kanban's landing mark, full ink, where the card stands. |
+| A turn soon after a mark | The turn's mark plays anyway, rising from whatever shows to full ink and never dipping, so a finish is never less than the phase change before it. |
+| Several changes on one card | Each rolls, carrying on to the newest; a change within 0.30 s of a roll's start waits for it, at most 1 s. |
+| A card arriving or leaving, live | The list slides, as before, and a card changed in the same update is never cross-faded from its old words to its new: it rolls and marks. A section's count changes in one frame. |
+| A list (reconnect, pull to refresh, a card put back), a launch, a return to the app, a rotation, a new text size | Drawn at once: no slide, no roll, no mark; a roll in progress ends there. |
+| A List row that changed while scrolled off the screen | Comes back at rest in its new state. The next change in view rolls and marks. |
+| Going stale, waking | As on the kanban: going stale is drawn, and a stale reading never rolls. |
+| Reduce Motion | Nothing rolls, eases or slides. A phase's mark is there at once for 1.6 s, a turn's for 2.7 s; going BLOCKED has none. |
+| A card with no machine | The kanban's rule for where a word fits: at the default size an outgoing word wider than the new one's rail and the 12pt gap beside it (work or BLOCKED into DONE or IDLE) changes at once, still eased and marked. One that fits rolls, standing out on the leading side, whole. |
+| At the accessibility sizes, on a phone | The reading rolls on the card's own top line. |
+
+At rest the card is as it was, but for one thing: the word alone gives the
+badge its line on every card, as on the kanban, so TESTING, whose glyph is
+taller than its word, no longer moves the name and Focus by a fraction of a
+point. VoiceOver hears nothing new: the badge and the mark are hidden from it,
+and only a new block is announced.
+
+## The numbers
+
+| | Phone, stacked board | Kanban (unchanged) |
+|---|---|---|
+| Roll | 0.40 s, frame-clocked, at most 25 ms a frame | the same |
+| Roll sets off | a turn of the main actor after the pass that asks for it | in that pass |
+| Colours | 0.40 s | the same |
+| Phase mark | opacity [0, 0, p, p, 0] at [0, 0.18, 0.30, 0.45, 1.05] s, p = 0.55 (0.70 under Increase Contrast); never within 2 s of the last rise, nor while one shows | the same |
+| Turn mark | [s, s, 1, 0] at [0, 0.18, 0.28, 1.08] s, s what shows (0 at rest); full ink under Increase Contrast too; plays whatever the 2 s rule says, and starts it again | the landing mark: 0.74 s after the card sets off, 0.10 up, 0.80 down |
+| Reduce Motion | phase [0.55, 0.55, 0] at [0, 1.6, 2.0] s; turn [1, 1, 0] at [0, 2.7, 3.0] s | the same in place |
+| Into BLOCKED | none; a mark due or showing [s, 0] over 0.12 s | the red landing mark |
+| What waits | the stream's frames, for a roll's start and 0.30 s, at most 1 s | the same, and for cards in flight |
+| Slide | `.snappy`, in a pass that moves | the kanban's own |
+
+## Why it differs from the kanban
+
+- **A turn is marked where the card stands.** On the kanban the bigger news
+  moves more: a finish flies to Done and is marked as it lands. Off it nothing
+  flies, so the landing mark is played in place instead, at the same strength
+  and in the same shape, and the order holds: a phase change is the smaller
+  mark, a finish or a new prompt the full one, and BLOCKED the bar. It rises
+  from whatever shows, since dipping first would read as two marks, and the 2 s
+  rule that keeps a burst of phase changes to one glint never swallows it.
+- **No red.** The phone's needs-you bar shows whenever anything is blocked, so
+  a red edge as it rises or beats would say the alarm twice. A mark showing as
+  a card goes BLOCKED goes in its own ink, and the edge never takes blocked's.
+- **The roll is set off a turn later.** In a List row a roll set off in the
+  pass that drew its strip was taken to its end within a frame about half the
+  time; a turn later it runs its 0.40 s. The kanban's columns never showed it.
+- **Rows that were away are drawn.** A List keeps some rows it does not update
+  while they are off the screen, and hands them the change as they come back;
+  played then, it would be news nobody saw happen. A row draws everything from
+  when it goes until a turn after it is back (`drawsWhileAway`).
+- **The rail's word stands at its own width.** In a frame that grew to the
+  outgoing word, the strip pushed a wider word out on the trailing side and the
+  window cut it to "PLANNIN". In a frame the rail's width it stands out on the
+  leading side, whole, into the gap the window reaches over.
+- **A card is never cross-faded.** Whatever slides the list in an update, a
+  card the update also changes is drawn with no animation but its own roll and
+  ease, and a section's count is drawn; on the stacked board each card and each
+  label slide as one piece.
+- **The hold has no second half.** Frames wait for a rolling reading as on the
+  kanban, but nothing is in flight, so an update is never split and the demo
+  keeps its own pace.
+
+## Measured
+
+In the 6.9-inch simulator (iOS 26.5) at 60 Hz, -O with DEBUG on, from the
+update: the Debug log, and films of a frozen demo driven by a script, every
+frame of each change looked at.
+
+| | measured |
+|---|---|
+| A roll | of 714 changes on the List that roll (700 on one row, 0.8 s apart, in 18 runs), 713 set off 4 to 28 ms after the update planned the edge and landed 403 to 467 ms after they set off |
+| A cut | the other one ended in the frame after it set off: its word was drawn at once, still eased and marked; never two words in one place |
+| A phase's mark | seen over the edge from 0.22 to 0.24 s after the update, at 0.53 of its ink at 0.29 to 0.30 s (on film, where full ink reads 0.98 to 0.99); one rise |
+| A turn's mark | seen from 0.19 to 0.21 s, at 0.98 to 0.99 of its ink at 0.26 to 0.28 s, the same whether the reading rolled or was drawn |
+| Into BLOCKED | no rise: the edge goes from its ink to blocked's in about 0.3 s, never brighter on the way |
+| A card with no machine | PLANNING to DONE drawn in the update's first frame, eased and marked; DONE to PLANNING, and PLANNING to CODING or TESTING, roll, PLANNING whole on the leading side |
+| At AX5 | the top line rolls in its window, glyphs whole, and the name's rows are the same in CODING, PLANNING, TESTING, DONE and IDLE |
+
+## How it is checked
+
+- **The Debug tables** (`KanbanReading.verify`, `Lane.verify`, run as a Debug
+  build starts the demo): the mark for every ordered pair of states, drawn,
+  rolled, under Reduce Motion and Increase Contrast, and a burst frame by frame
+  at 120 Hz; full ink off the kanban exactly where the kanban carries a card,
+  but into BLOCKED; the window at every text size on 2x and 3x screens; the rail
+  with a machine to accessibility2, and without one at the default size; and
+  the gate off the kanban (`verifyCardCut`).
+- **Logs and films**, from a frozen demo driven by a script of changes: a Debug
+  build logs each edge's plan (`edge a to b rolled: mark(...)`) and each strip's
+  roll and landing off the kanban; films at 60 Hz are looked at frame by frame.
+
+## Open
+
+- A card with no machine keeps the kanban's rule (see the table). The other way
+  holds its rail as wide as its widest reading, so every change rolls, at up to
+  29pt (DONE) or 36pt (IDLE) less room for the name at rest. It is best decided
+  with the kanban's own open item on the 13-inch rail.
+- The App Store demo keeps its own pace on the phone: in a prototype, about 12
+  changes a minute on a 6.9-inch screen, 3 of them full-ink turns. The kanban's
+  slower pace would need the demo to pace on the board's readings.
+- If the phone twinkles in real use: a phase that rolled could go unmarked
+  there alone. `ReadingMotion.markPeak` would move the kanban too.
+- Once in 714 changes the List ended a row's roll in one frame (Measured). Its
+  cause was not caught in 560 changes traced for it; the change is still eased
+  and marked, and never shows two words.
+- Checked on iOS 26.5 only. The app runs from iOS 17, and the List's timing
+  behind the deferral and the row gate has not been seen on 17 or 18.
