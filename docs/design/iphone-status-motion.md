@@ -82,10 +82,6 @@ and only a new block is announced.
   while they are off the screen, and hands them the change as they come back;
   played then, it would be news nobody saw happen. A row draws everything from
   when it goes until a turn after it is back (`drawsWhileAway`).
-- **The rail's word stands at its own width.** In a frame that grew to the
-  outgoing word, the strip pushed a wider word out on the trailing side and the
-  window cut it to "PLANNIN". In a frame the rail's width it stands out on the
-  leading side, whole, into the gap the window reaches over.
 - **A card is never cross-faded.** Whatever slides the list in an update, a
   card the update also changes is drawn with no animation but its own roll and
   ease, and a section's count is drawn; on the stacked board each card and each

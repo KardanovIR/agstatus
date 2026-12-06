@@ -494,8 +494,11 @@ to Needs you is the only red, the biggest motion and the longest mark.
 width on a card with no machine. A wider outgoing word may stand out of the rail
 into the 12pt gap beside it, which holds nothing, and no further: a card with no
 machine whose outgoing word is wider than that (planning to done, say) changes
-its word at once, as it did. Every change in place fits at the default size and
-smaller, which is every size an 11-inch iPad draws wide cards at. A narrow
+its word at once, as it did. The word is laid out at its own width in a frame
+the rail's width, so it stands out on the leading side, whole: a frame that grew
+to it pushed it out on the trailing side, where the window cut it ("PLANNIN").
+Every change in place fits at the default size and smaller, which is every size
+an 11-inch iPad draws wide cards at. A narrow
 card's word has the whole line the figures leave, and each reading is laid out
 in it as it is at rest.
 

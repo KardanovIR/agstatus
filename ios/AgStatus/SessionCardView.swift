@@ -424,12 +424,16 @@ struct SessionCardView: View {
 
                 VStack(alignment: .trailing, spacing: Self.railGap) {
                     // As wide as the rail, so a wider reading going out has
-                    // the rail's room as well as the gap beside it.
+                    // the rail's room as well as the gap beside it: at its own
+                    // width, in a frame the rail's width, it stands out on the
+                    // leading side, whole. In a frame that grew to the word, on
+                    // a card with no machine, the strip pushed it out on the
+                    // trailing side and the window cut it ("PLANNIN").
                     RollingReading(reading: CardReading(state: display, stale: stale), edge: .trailing,
                                    room: .rail(hosted: session.host != nil)) {
                         statusBadge($0.state, stale: $0.stale)
                             .fixedSize()
-                            .frame(maxWidth: .infinity, alignment: .trailing)
+                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
                     }
                     // A card with no machine keeps the room's height and none
                     // of its width: it is as tall as the cards beside it, and
