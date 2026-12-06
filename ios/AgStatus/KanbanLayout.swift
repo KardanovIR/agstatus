@@ -524,6 +524,8 @@ extension Lane {
         verifyCounts()
         verifyHidden()
         verifyGate()
+        // The same gate off the kanban (BoardView.swift, beside the plan).
+        verifyCardCut()
         verifyCues()
         // The columns' height, and the room a board at its end keeps.
         CardColumns.verify()

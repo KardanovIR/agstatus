@@ -77,6 +77,12 @@ struct BoardView: View {
     /// against to tell whether its changes move (`MoveGate`). Nil while
     /// another arrangement is showing, so a kanban just arrived at is drawn.
     @State private var drawnGate: MoveGate<BoardPlan.Shape>?
+    /// Off the kanban: when a card's reading last set off, which the store's
+    /// frames wait for (`readingsTurn`). Never set off, so nothing is in flight
+    /// and Focus always works.
+    @State private var turns = CardFlights()
+    /// What the list or the stacked board was last drawn with (`MoveGate`).
+    @State private var drawnCardGate: MoveGate<BoardPlan.CardCut>?
     /// Redraws every minute so the "resets in …" countdowns stay honest. One
     /// clock for the whole board, handed to every head: heads now live both
     /// above the scroll view and inside it, and a clock apiece would let two
@@ -335,10 +341,12 @@ struct BoardView: View {
                         .environment(\.subtasksOpenScreen, plan.arrangement == .list)
                         // The kanban's two card forms, and its flights, which
                         // a tap on Focus asks about. Both are the same for
-                        // every card and constant between events, and off the
-                        // kanban they are their defaults.
+                        // every card and constant between events. Off the
+                        // kanban the form is its default, and the flights are
+                        // the board's readings, which a roll asks the store to
+                        // wait for (`turns`).
                         .environment(\.laneCard, plan.laneCard)
-                        .environment(\.cardFlights, plan.arrangement == .kanban ? flights : nil)
+                        .environment(\.cardFlights, plan.arrangement == .kanban ? flights : turns)
                 }
             }
             // The cards, after the bar for VoiceOver (`reachingBar`): one
@@ -418,12 +426,17 @@ struct BoardView: View {
         .onChange(of: plan.gate, initial: true) { _, gate in
             drawnGate = gate
         }
+        .onChange(of: plan.cardGate, initial: true) { _, gate in
+            drawnCardGate = gate
+        }
         // The store holds the stream's frames back for the kanban's flights,
         // and slows the demo to the kanban's pace, and the needs-you bar
         // waits for a card in flight to leave the view (`CardSight`), only
-        // while there is one.
+        // while there is one. Off it the frames wait for a rolling reading
+        // alone.
         .onChange(of: plan.arrangement == .kanban, initial: true) { _, isKanban in
             store.kanbanShows(isKanban ? flights : nil)
+            store.readingsTurn(isKanban ? nil : turns)
             sight.follow(isKanban ? flights : nil)
         }
         // When the kanban's columns go, for another arrangement, no cards or
@@ -563,11 +576,25 @@ struct BoardView: View {
     /// board has been laid out — 1 brings the first blocked card, 2 the next —
     /// because simctl cannot tap and the jump is the one piece of this layout
     /// that only exists after a touch.
+    ///
+    /// AGSTATUS_SCROLL_STEPS=<ms>:<place>[;...] scrolls to each place in turn,
+    /// as AGSTATUS_SCROLL_TO does, that many milliseconds in, with a jump's
+    /// animation: a card can be sent off the screen and brought back.
     private func pressBarForScreenshots() async {
         #if DEBUG
         if let project = ProcessInfo.processInfo.environment["AGSTATUS_SCROLL_TO"], !project.isEmpty {
             try? await Task.sleep(for: .milliseconds(600))
             scrollForScreenshots(to: project)
+        }
+        if let steps = ProcessInfo.processInfo.environment["AGSTATUS_SCROLL_STEPS"], !steps.isEmpty {
+            let start = Date()
+            for step in steps.split(separator: ";") {
+                let parts = step.split(separator: ":", maxSplits: 1).map(String.init)
+                guard parts.count == 2, let ms = Double(parts[0]) else { continue }
+                let wait = ms / 1000 - Date().timeIntervalSince(start)
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                withAnimation(.snappy) { scrollForScreenshots(to: parts[1]) }
+            }
         }
         guard let presses = ProcessInfo.processInfo.environment["AGSTATUS_PRESS_BAR"].flatMap(Int.init),
               presses > 0 else { return }
@@ -681,6 +708,16 @@ struct BoardView: View {
             plan.gate = gate
             plan.isLive = gate.isLive(since: drawnGate)
             plan.moves = gate.moves(since: drawnGate)
+        } else {
+            // The same rule off the kanban, with the width and the text size,
+            // which the board's own shape leaves out there (`Shape`): a card
+            // re-cut by a rotation or a new text size is not news.
+            let gate = MoveGate(inFront: shownInFront, lists: store.listChanges,
+                                shape: BoardPlan.CardCut(board: plan.shape, width: width, text: typeSize),
+                                still: reduceMotion)
+            plan.cardGate = gate
+            plan.isLive = gate.isLive(since: drawnCardGate)
+            plan.moves = gate.moves(since: drawnCardGate)
         }
         return plan
     }
@@ -773,10 +810,12 @@ struct BoardView: View {
     private func sessionBoard(_ plan: BoardPlan) -> some View {
         switch plan.arrangement {
         case .list:
-            scrollChrome(sectionList(plan), movesOn: store.sessions.map(\.id))
+            scrollChrome(sectionList(plan), movesOn: store.sessions.map(\.id), slides: plan.moves)
+                .drawsCardChanges(isLive: plan.isLive, moves: plan.moves)
                 .transition(.identity)
         case .stacked:
-            scrollChrome(stackedBoard(plan), movesOn: store.sessions.map(\.id))
+            scrollChrome(stackedBoard(plan), movesOn: store.sessions.map(\.id), slides: plan.moves)
+                .drawsCardChanges(isLive: plan.isLive, moves: plan.moves)
                 .transition(.identity)
         case .kanban:
             kanbanBoard(plan)
@@ -787,9 +826,11 @@ struct BoardView: View {
     /// What every container carries, whichever one is live: pull to refresh,
     /// the motion of a card arriving or leaving, and the push tip above the
     /// bottom edge. `order` is the cards' ids, in the order that motion is
-    /// for. The kanban passes none: its cards move by their own rule
-    /// (`MoveGate`), and this one reaches everything in the container.
-    private func scrollChrome<Container: View>(_ container: Container, movesOn order: [String]) -> some View {
+    /// for, and `slides` whether this pass may move it (`MoveGate`). The
+    /// kanban passes none: its cards move by their own rule, and this one
+    /// reaches everything in the container.
+    private func scrollChrome<Container: View>(_ container: Container, movesOn order: [String],
+                                               slides: Bool = true) -> some View {
         container
             .refreshable { await store.refresh() }
             // Keyed on the ORDER of cards, not their contents. Animating on
@@ -803,7 +844,11 @@ struct BoardView: View {
             // with its last, in that motion. The one move between sections, a
             // card leaving No project when its first folder arrives, changes
             // no order and so is drawn, not animated.
-            .motion(.snappy, value: order)
+            //
+            // A card arrives or leaves sliding only in a pass that moves
+            // (`MoveGate`): a list is drawn, and Reduce Motion slides nothing
+            // (`moves` is false under it).
+            .animation(slides ? .snappy : nil, value: order)
             .safeAreaInset(edge: .bottom) {
                 if showsPushTip {
                     pushTip
@@ -853,6 +898,8 @@ struct BoardView: View {
                     // three are turned off.
                     ProjectLabel(label: section.label, inset: Theme.Space.md + 2)
                         .equatable()
+                        // A count that changes is drawn, never cross-faded.
+                        .transaction(value: section.label) { $0.animation = nil }
                         .listRowInsets(EdgeInsets())
                         .textCase(nil)
                 }
@@ -871,7 +918,14 @@ struct BoardView: View {
     }
 
     private func row(_ session: Session) -> some View {
-        reportsLanding(card(session), as: .card(session.id))
+        reportsLanding(card(session)
+                           // As on the kanban: whatever moves the list in an
+                           // update, a card it also changes is never
+                           // cross-faded from its old words to its new.
+                           .transaction(value: session) { $0.animation = nil }
+                           .marksEdge(in: session.displayStatus),
+                       as: .card(session.id))
+            .drawsWhileAway()
             // No invisible full-card NavigationLink any more. It was
             // an overlay across the whole card, which meant it sat on
             // top of the Focus and Resume controls and could swallow
@@ -922,6 +976,10 @@ struct BoardView: View {
                                      top: section.id == plan.sections.first?.id ? 18 : BoardArrangement.sectionGap,
                                      bottom: 0)
                             .equatable()
+                            // A count that changes is drawn, never cross-faded,
+                            // and the label moves with its section as one piece.
+                            .transaction(value: section.label) { $0.animation = nil }
+                            .geometryGroup()
                         // Two sides that each keep their cards — see CardSides.
                         HStack(alignment: .top, spacing: BoardArrangement.cardGap) {
                             ForEach(CardSides.Side.allCases, id: \.self) { side in
@@ -1108,7 +1166,13 @@ struct BoardView: View {
                          ids: sessions.map(\.id), tops: cardTops) {
             ForEach(sessions) { session in
                 card(session)
+                    .transaction(value: session) { $0.animation = nil }
+                    .marksEdge(in: session.displayStatus)
                     .padding(.top, Self.cardLead)
+                    // Outside the strip: the card's place is resolved here,
+                    // where the board's slide still is, so it slides as one
+                    // piece (`Travels`).
+                    .geometryGroup()
                     .id(JumpTarget.card(session.id))
             }
         }
@@ -2383,8 +2447,10 @@ private struct BoardPlan {
     let needsYou: NeedsYou?
     /// How this pass stands, for the next to be weighed against; whether what
     /// it changes is news; and whether that is drawn moving, as it is unless
-    /// the reader has Reduce Motion on. Off the kanban, nothing, no and no.
+    /// the reader has Reduce Motion on. The kanban's gate is `gate`; the list's
+    /// and the stacked board's, `cardGate`.
     var gate: MoveGate<Shape>?
+    var cardGate: MoveGate<CardCut>?
     var isLive = false
     var moves = false
 
@@ -2516,7 +2582,59 @@ private struct BoardPlan {
         let column: CGFloat
         let scale: CGFloat
     }
+
+    /// How the list or the stacked board cuts its cards: its shape, and the
+    /// width and the text size, which its shape leaves out (`Shape.column`).
+    /// A card re-cut is drawn, not animated (`MoveGate`).
+    struct CardCut: Hashable {
+        let board: Shape
+        let width: CGFloat
+        let text: DynamicTypeSize
+    }
 }
+
+#if DEBUG
+extension Lane {
+    /// The gate off the kanban (`BoardPlan.CardCut`), checked beside the
+    /// kanban's (`verifyGate`): the same rule, with the width and the text
+    /// size, which the board's shape leaves out there.
+    static func verifyCardCut() {
+        func board(_ arrangement: BoardArrangement) -> BoardPlan.Shape {
+            BoardPlan.Shape(arrangement: arrangement, idle: false, headsScroll: false, agents: ["claude"], column: 0,
+                            scale: 1)
+        }
+        func gate(_ arrangement: BoardArrangement = .list, width: CGFloat = 390, text: DynamicTypeSize = .large,
+                  inFront: Bool = true, lists: Int = 0, still: Bool = false) -> MoveGate<BoardPlan.CardCut> {
+            MoveGate(inFront: inFront, lists: lists,
+                     shape: BoardPlan.CardCut(board: board(arrangement), width: width, text: text), still: still)
+        }
+        // A board, pass by pass, keeping its gate afterwards as it does in
+        // onChange.
+        var last: MoveGate<BoardPlan.CardCut>?
+        func draw(_ gate: MoveGate<BoardPlan.CardCut>) -> Bool {
+            defer { last = gate }
+            return gate.moves(since: last)
+        }
+        assert(!draw(gate()) && draw(gate()) && draw(gate()), "nothing drawn before: drawn, then the same cut live")
+        assert(!draw(gate(width: 844)) && draw(gate(width: 844)), "turned: drawn, then live")
+        assert(!draw(gate(width: 844, text: .xxxLarge)) && draw(gate(width: 844, text: .xxxLarge)),
+               "another text size: drawn, then live")
+        assert(!draw(gate(.stacked, width: 844, text: .xxxLarge)) && draw(gate(.stacked, width: 844, text: .xxxLarge)),
+               "another board: drawn, then live")
+        assert(!draw(gate(.stacked, width: 844, text: .xxxLarge, lists: 1))
+               && draw(gate(.stacked, width: 844, text: .xxxLarge, lists: 1)), "a list: drawn, then live")
+        assert(!draw(gate(.stacked, width: 844, text: .xxxLarge, inFront: false, lists: 1))
+               && !draw(gate(.stacked, width: 844, text: .xxxLarge, lists: 1))
+               && draw(gate(.stacked, width: 844, text: .xxxLarge, lists: 1)),
+               "not in front: drawn, and on the way back")
+        let still = gate(.stacked, width: 844, text: .xxxLarge, lists: 1, still: true)
+        assert(!draw(still) && !draw(still) && still.isLive(since: last), "Reduce Motion: live, and nothing moves")
+        // From the kanban, which keeps no card gate.
+        last = nil
+        assert(!draw(gate()) && draw(gate()), "back from the kanban: drawn, then live")
+    }
+}
+#endif
 
 /// The plan the board was last drawn from, and the scroll view it was drawn
 /// in: what a press of the needs-you bar acts on.
