@@ -160,7 +160,7 @@ final class SessionStore {
     /// blocked.
     @ObservationIgnored private(set) var standingBlocks = StandingBlocks()
 
-    /// How many times a list has changed the kanban's cards: a snapshot, a
+    /// How many times a list has changed the board's cards: a snapshot, a
     /// fetch, a card put back, a seed. That is the board catching up, not
     /// news, so whatever a list changes is drawn at once (`MoveGate`): the
     /// cards it moves, and the ones it changes where they stand, whose
@@ -175,8 +175,9 @@ final class SessionStore {
     /// dismissal is the reader's own act, and its gap closes as any other
     /// does.
     ///
-    /// Not observed: it changes only with `sessions`, and only the kanban
-    /// reads it, as it draws them.
+    /// Not observed: it changes only with `sessions`, and only the board's
+    /// gates read it (`MoveGate`), the kanban's and, off it, the list's and
+    /// the stacked board's, as it draws them.
     @ObservationIgnored private(set) var listChanges = 0
 
     /// The frames waiting for the kanban's cards in flight to land
@@ -185,10 +186,15 @@ final class SessionStore {
     @ObservationIgnored private var heldWait: Task<Void, Never>?
     /// The kanban's cards in flight, for as long as it is showing
     /// (`kanbanShows`): what `held` waits for, and how the store knows that
-    /// the demo is to keep the kanban's pace. Nil everywhere else, where
-    /// nothing waits and the demo is as it always was. Weak: a board that has
-    /// left the screen takes its flights with it.
+    /// the demo is to keep the kanban's pace. Nil everywhere else, where the
+    /// demo is as it always was and what waits waits only for a rolling
+    /// reading (`turns`). Weak: a board that has left the screen takes its
+    /// flights with it.
     @ObservationIgnored private weak var flights: CardFlights?
+    /// Off the kanban, the board's readings (`BoardView.turns`), for as long as
+    /// a list or the stacked board shows: what a frame waits for there, as it
+    /// waits for the kanban's flights. Weak, as `flights` is.
+    @ObservationIgnored private weak var turns: CardFlights?
     /// How often the demo moves a card while the kanban is showing.
     @ObservationIgnored private var demoPace = DemoPace()
 
@@ -423,11 +429,11 @@ final class SessionStore {
     /// A `session` frame of the stream: the card it is about, as it is now.
     ///
     /// Applied at once, unless the kanban has cards in flight, or a card's
-    /// reading rolling: then it waits for them to land (`HeldFrames`,
-    /// `CardFlights.settles`).
+    /// reading is rolling, on any board: then it waits for them to land
+    /// (`HeldFrames`, `CardFlights.settles`).
     private func receive(_ session: Session) {
         let now = CardFlights.now
-        if held.holds(.frame(session), landing: flights?.settles ?? 0, at: now) {
+        if held.holds(.frame(session), landing: settles, at: now) {
             traceHeld("\(session.id) waits")
             waitForLanding()
             return
@@ -453,10 +459,11 @@ final class SessionStore {
         lastActivityAt = Date()
     }
 
-    /// A `remove` frame of the stream. While the kanban has cards in flight
-    /// it waits for them to land, as a frame does (`receive`).
+    /// A `remove` frame of the stream. While the kanban has cards in flight,
+    /// or a reading rolls, it waits for them to land, as a frame does
+    /// (`receive`).
     private func remove(_ id: String) {
-        if held.holds(.removal(id), landing: flights?.settles ?? 0, at: CardFlights.now) {
+        if held.holds(.removal(id), landing: settles, at: CardFlights.now) {
             traceHeld("\(id) leaves when they land")
             waitForLanding()
             return
@@ -561,9 +568,14 @@ final class SessionStore {
     /// a second late, and its pass, 40 to 75 ms in the simulator, came as the
     /// word was settling and stopped it a point or two short of its place.
     private var untilHeldApply: TimeInterval? {
-        let landing = held.restIsNext ? flights?.landing : flights?.settles
+        let landing = held.restIsNext ? flights?.landing : (flights?.settles ?? turns?.settles)
         return held.remaining(landing: landing ?? 0, at: CardFlights.now)
     }
+
+    /// When what the stream says can be drawn without stopping anything that
+    /// moves: the kanban's cards in flight and its readings, or off it the
+    /// board's readings.
+    private var settles: TimeInterval { flights?.settles ?? turns?.settles ?? 0 }
 
     /// The kanban is showing, with these cards in flight, or with nil is not.
     func kanbanShows(_ flights: CardFlights?) {
@@ -571,6 +583,14 @@ final class SessionStore {
         self.flights = flights
         demoPace = DemoPace()
         if flights == nil { applyHeld() }
+    }
+
+    /// A list or the stacked board is showing, with these readings, or with
+    /// nil is not.
+    func readingsTurn(_ turns: CardFlights?) {
+        guard turns !== self.turns else { return }
+        self.turns = turns
+        if turns == nil, flights == nil { applyHeld() }
     }
 
     /// A debug build's record of the frames that waited for cards in flight
