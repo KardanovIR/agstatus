@@ -9,10 +9,16 @@
 //  card, carry it to another column as one solid piece and set it down, and
 //  what the Layout's places say about which cards can be read (`CardSight`).
 //  Each non-obvious modifier has its reason beside it;
-//  docs/design/ipad-kanban.md has the summary. Only the kanban uses this, but
-//  for `eases`, which does nothing anywhere else.
+//  docs/design/ipad-kanban.md has the summary. Off the kanban, the phone's
+//  list and the stacked board take from it a card's colours (`eases`), the
+//  mark where a card stands (`marksEdge`) and how each pass draws a change
+//  (`drawsCardChanges`, `drawsWhileAway`); docs/design/iphone-status-motion.md
+//  has theirs. The rest is the kanban's alone.
 //
 
+#if DEBUG
+import os
+#endif
 import Observation
 import QuartzCore
 import SwiftUI
@@ -774,7 +780,9 @@ private struct CardFlightsKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// The kanban's cards in flight; nil off the kanban, where no card flies.
+    /// The kanban's cards in flight, or off it the board's `turns`, which
+    /// never fly: what waits while a reading rolls (`CardFlights.turn`). Nil
+    /// where no board sets it.
     var cardFlights: CardFlights? {
         get { self[CardFlightsKey.self] }
         set { self[CardFlightsKey.self] = newValue }
@@ -801,8 +809,9 @@ private struct CardMoveKey: TransactionKey {
     static let defaultValue = CardMove.none
 }
 
-/// Whether a card's colours may ease (`eases`): set by the kanban as each
-/// pass may move, and no one else. An environment value rather than a mark
+/// Whether a card's colours may ease (`eases`): set by the board as each pass
+/// may move, on the kanban's columns (`movesCards`) and on the list and the
+/// stacked board (`drawsCardChanges`). An environment value rather than a mark
 /// on the transaction, because a value only goes down the board when it
 /// changes. A closure that set it for every update went over every card on
 /// every update, and cost a message 9% more with fifty cards.
@@ -1158,6 +1167,27 @@ private struct LandingMark: UIViewRepresentable {
     }
 }
 
+/// A card's edge off the kanban, marked where it stands as its state changes
+/// (`MarkView.markInPlace`). Its flight never changes: no card there is carried.
+private struct EdgeMark: UIViewRepresentable {
+    let state: DisplayStatus
+
+    /// A card's view that has only just been made has not changed.
+    func makeUIView(context: Context) -> MarkView { MarkView(flight: 0) }
+
+    func updateUIView(_ view: MarkView, context: Context) {
+        view.markInPlace(state, change: context.environment.readingChange)
+    }
+}
+
+extension View {
+    /// The phone's card and the stacked board's: its 1 pt edge, marked as its
+    /// state changes.
+    func marksEdge(in state: DisplayStatus) -> some View {
+        overlay { EdgeMark(state: state).allowsHitTesting(false).accessibilityHidden(true) }
+    }
+}
+
 private final class MarkView: UIView {
     private var flight: Double
     private var state: DisplayStatus?
@@ -1250,6 +1280,50 @@ private final class MarkView: UIView {
         }
     }
 
+    /// Off the kanban, where a card is never carried: the mark for a change
+    /// where it stands (`ReadingMark.inPlace`). It never takes blocked's ink:
+    /// nothing is played for a change into BLOCKED, and a mark that shows goes
+    /// in the ink it came in. The kanban's `mark` is left as it is.
+    fileprivate func markInPlace(_ state: DisplayStatus, change: ReadingChange) {
+        guard state != self.state else { return }
+        let was = self.state
+        self.state = state
+        if state != .blocked {
+            let ink = UIColor(Theme.color(for: state)).cgColor
+            if was != nil, let shown = edge.presentation(), ReadingMark.easesInk(change, showing: shown.opacity) {
+                let ease = CABasicAnimation(keyPath: #keyPath(CAShapeLayer.strokeColor))
+                ease.fromValue = shown.strokeColor
+                ease.toValue = ink
+                ease.duration = KanbanMotion.colour
+                ease.timingFunction = CAMediaTimingFunction(controlPoints: 0.6, 0, 0.4, 1)
+                edge.add(ease, forKey: Self.ink)
+            }
+            edge.strokeColor = ink
+        }
+        guard let was else { return }
+        let showing = edge.presentation()?.opacity ?? 0
+        let plan = ReadingMark.inPlace(was: was, now: state, change: change, reading: dueOrShowing(Self.change),
+                                       showing: showing, since: CardFlights.now - rose,
+                                       increased: traitCollection.accessibilityContrast == .high)
+        #if DEBUG
+        Logger.kanban.info("""
+            edge \(was.rawValue, privacy: .public) to \(state.rawValue, privacy: .public) \
+            \(String(describing: change), privacy: .public): \(String(describing: plan), privacy: .public)\
+            \(state == .blocked ? ", ink kept" : "", privacy: .public)
+            """)
+        #endif
+        switch plan {
+        case .none:
+            break
+        case .fade:
+            edge.removeAnimation(forKey: Self.change)
+            if showing > 0 { play([showing, 0], at: [0, 1], for: KanbanMotion.markLoss, after: 0, as: Self.loss) }
+        case .mark(let values, let times, let duration):
+            play(values, at: times, for: duration, after: 0, as: Self.change)
+            rose = CardFlights.now
+        }
+    }
+
     /// When its edge last rose, or will: a landing counts. A change in place
     /// is marked no sooner than `ReadingMotion.markApart` after it.
     private var rose = -Double.infinity
@@ -1299,6 +1373,14 @@ extension View {
         modifier(CardMoves(generation: generation, cues: cues, isLive: isLive, moves: moves, flights: flights))
     }
 
+    /// The list and the stacked board: how each pass draws a card's change of
+    /// state (`ReadingChange`) and whether its colours ease, the two values
+    /// `movesCards` sets on the kanban.
+    func drawsCardChanges(isLive: Bool, moves: Bool) -> some View {
+        environment(\.easesColour, moves)
+            .environment(\.readingChange, ReadingChange(isLive: isLive, moves: moves))
+    }
+
     /// On each card in `CardColumns`: it travels as one piece, as `cue` says,
     /// and stands in `slot`.
     ///
@@ -1321,6 +1403,34 @@ extension View {
             .accessibilitySortPriority(slot.readingPriority)
             .layoutValue(key: CardSlotKey.self, value: slot)
     }
+}
+
+/// A List row draws whatever changed while it was off the screen: a row the
+/// List kept but did not update is handed the change as it comes back, and
+/// played, it is news nobody saw happen. Shut from when it goes until a turn
+/// after it is back, whichever of its appearing and its change SwiftUI calls
+/// first; a row gone again before that turn never opens (its task is cancelled).
+private struct DrawsWhileAway: ViewModifier {
+    @Environment(\.readingChange) private var change
+    @Environment(\.easesColour) private var eases
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.readingChange, shown ? change : .drawn)
+            .environment(\.easesColour, eases && shown)
+            .task {
+                await Task.yield()
+                if !Task.isCancelled { shown = true }
+            }
+            .onDisappear { shown = false }
+    }
+}
+
+extension View {
+    /// On a List row: what changed while it was away is drawn as it comes
+    /// back (`DrawsWhileAway`).
+    func drawsWhileAway() -> some View { modifier(DrawsWhileAway()) }
 }
 
 private extension Transaction {
@@ -1372,8 +1482,9 @@ private struct EasedColour: ViewModifier {
 
 extension View {
     /// On a shape drawn in its foreground colour, on a card: it is drawn in
-    /// `colour`, and on the kanban eases from one to the next. Nothing else
-    /// about it does, and off the kanban nothing does at all.
+    /// `colour`, and eases from one to the next in a pass that moves, wherever
+    /// a board sets `easesColour`: the kanban, the list and the stacked board.
+    /// Nothing else about it does.
     func eases(to colour: Color, isStale: Bool) -> some View {
         modifier(EasedColour(colour: colour, isStale: isStale))
     }
