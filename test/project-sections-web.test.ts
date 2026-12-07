@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import fs from 'fs';
 import path from 'path';
-import { loadBoard, session, type Board } from './board-harness';
+import { loadBoard, session, tabShows, type Board } from './board-harness';
 
 /*
  * The web board grouped by project (1.7.0, docs/design/project-sections.md):
@@ -1073,10 +1073,6 @@ const ended = (b: Board, el: Element, name: string, type: 'animationend' | 'anim
   Object.assign(e, { animationName: name });
   el.dispatchEvent(e);
 };
-
-/** The tab showing, which jsdom's never is: its document is hidden unless it pretends to be drawn. */
-const tabShows = (b: Board, showing = true) =>
-  Object.defineProperty(b.win.document, 'hidden', { configurable: true, get: () => !showing });
 
 describe('the needs-you bar', () => {
   it('is absent while nothing is blocked, and done never counts', async () => {
