@@ -10,8 +10,9 @@
  *
  * Nothing here touches html, body or the grid, so a page can load it without
  * inheriting the board's page shell. board.css carries that, plus everything
- * interactive — the dismiss control, the action rail, the entrance and
- * state-change animations the reconciler drives.
+ * interactive — the dismiss control, the action rail, the entrance animation
+ * the reconciler drives, and the reading's window and the edge's mark that a
+ * change of state moves.
  */
 
 /* Every figure on a card sits in a column with other figures, or ticks in
@@ -47,8 +48,9 @@
   background: color-mix(in oklab, var(--ink-900) 90%, var(--state));
   border: 1px solid var(--rule);
   border-radius: var(--r-lg);
-  /* No transition here: the surface moves when the state changes, and that
-   * transition lives with the change itself, on board.css's .card.changed. */
+  /* No transition here: the surface moves only when the state changes, and
+   * that ease lives with the change itself, in app.js ("A change of state,
+   * shown"). */
 }
 
 .card.status-idle { --state: var(--st-idle); }
@@ -574,8 +576,10 @@
  *
  * Both forms of everything are in a working card's markup from its first paint,
  * and this one class picks between them, so the clock crossing the line flips
- * a class and repaints nothing. It is never animated, either way: the line is
- * the board's own clock, not news (see .card.changed in board.css). */
+ * a class and repaints nothing. Crossing the line is never animated, either
+ * way: it is the board's own clock, not news. The agent speaking again is
+ * news, and app.js eases the card back to its tint ("A change of state,
+ * shown"). */
 .card.stale {
   background: var(--ink-900);
   border-color: var(--ink-800);

@@ -194,9 +194,45 @@ describe('static pages', () => {
       expect(r).toMatch(/border-color:\s*var\(--ink-800\)/);
     });
 
+    // A change of state is eased by app.js on the card itself, from the
+    // colours it showed, so no rule gives the card a transition or an
+    // animation of its own: the clock flipping .stale is drawn. What a change
+    // of state moves is laid out here, at rest exactly the card: the
+    // reading's window one line tall, the readings a roll still shows above
+    // it, and the edge's mark over the card's own edge, transparent.
     it('moves its surface only for a change of state, never for the clock', () => {
       expect(rule(card, '.card')).not.toMatch(/transition/);
-      expect(rule(board, '.card.changed')).toMatch(/transition:[^;]*background/);
+      expect(board).not.toContain('@keyframes state-change');
+      expect(board).not.toContain('.card.changed');
+      expect(rule(board, '.reading')).toMatch(/overflow-y:\s*clip;/);
+      const was = rule(board, '.reading-line.was');
+      expect(was).toMatch(/position:\s*absolute;/);
+      expect(was).toMatch(/top:\s*calc\(-100% \* var\(--up\)\);/);
+      const mark = rule(board, '.card::after');
+      expect(mark).toMatch(/inset:\s*-1px;/);
+      expect(mark).toMatch(/border-radius:\s*inherit;/);
+      expect(mark).toMatch(/pointer-events:\s*none;/);
+      expect(mark).toMatch(/opacity:\s*0;/);
+      // The colours ease on the card itself: no layer under it to fade.
+      expect(board).not.toContain('.card::before');
+      expect(board).not.toMatch(/isolation/);
+      // Forced colours paint every state alike: the mark is the system's
+      // highlight, which an ink easing on it cannot repaint.
+      const forced = /\n@media \(forced-colors: active\) \{\s*\.card::after \{([^}]*)\}\s*\}/.exec(board);
+      expect(forced).not.toBe(null);
+      expect(forced![1]).toMatch(/border:\s*2px solid Highlight;/);
+      expect(forced![1]).toMatch(/border-color:\s*Highlight !important;/);
+      // Reduced motion is the blanket it was: Web Animations are out of its
+      // reach, which is what keeps a held mark under it.
+      expect(board).toContain(`@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}`);
     });
   });
 

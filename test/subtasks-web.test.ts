@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import { JSDOM } from 'jsdom';
-import { loadBoard, session, online, type Board } from './board-harness';
+import { loadBoard, session, online, motionRig, tabShows, type Board } from './board-harness';
 import { PIN_TIME, pinnedSessions } from './fixtures/web/pinned-sessions';
 
 /*
@@ -103,12 +103,20 @@ describe('a card without subagents is the 1.6.5 card, but for its meta line', ()
     return b;
   }
 
-  /** Each card's markup by id, its meta line apart: { rest, meta }. */
+  /**
+   * Each card's markup by id, its meta line apart: { rest, meta }. The rest
+   * without the three wrappers a change of state rolls the reading in
+   * (docs/design/web-status-motion.md): its window, its strip and its line,
+   * which hold at rest exactly the face 1.6.5 drew in their place.
+   */
   function cardsIn(root: ParentNode) {
     const out = new Map<string, { rest: string; meta: string }>();
     for (const el of root.querySelectorAll('article.card')) {
       const meta = el.querySelector('.meta')!.outerHTML;
-      out.set((el as HTMLElement).dataset.id!, { rest: el.outerHTML.replace(meta, '<!-- meta -->'), meta });
+      const rest = el.outerHTML.replace(meta, '<!-- meta -->')
+        .replace('<span class="reading" aria-hidden="true"><span class="reading-strip"><span class="reading-line">', '')
+        .replace('</span></span></span><span class="sr-only" id=', '<span class="sr-only" id=');
+      out.set((el as HTMLElement).dataset.id!, { rest, meta });
     }
     return out;
   }
@@ -129,7 +137,12 @@ describe('a card without subagents is the 1.6.5 card, but for its meta line', ()
   // minutes.", every word inline, where 1.6.5 described it by the row's
   // boxes, which Chrome set apart with spaces ("CODING , no update for 14
   // minutes ."). The badge is hidden from the tree, the stale words move
-  // into the sentence, and the row keeps its look. Everything else is held
+  // into the sentence, and the row keeps its look.
+  //
+  // And two for the motion a change of state brings: the face of the state
+  // row stands in a one-line window that its reading rolls in, which
+  // cardsIn takes away again; and a card on a first paint no longer rises
+  // in, so it is drawn without 1.6.5's `entering`. Everything else is held
   // to 1.6.5's markup.
   const sentence = (rest: string) => rest.replace(
     /<div class="card-state-row" id="([^"]+)">([\s\S]*?)<span class="badge">([^<]*)<\/span>((?:<span class="stale-said sr-only">[\s\S]*?<\/span><\/span>)?)<span class="sr-only">\.<\/span><\/div>/,
@@ -147,7 +160,8 @@ describe('a card without subagents is the 1.6.5 card, but for its meta line', ()
       // 1.6.5's chip named the agent in capitals, CLAUDE or CODEX.
       const word = /<\/svg>([A-Z]+)<\/span>/.exec(card.meta)![1];
       const agent = word.charAt(0) + word.slice(1).toLowerCase();
-      const titled = card.rest.replace(/(class="name-open"[^>]*?aria-label=")/, `$1${agent}, `);
+      const titled = card.rest.replace('class="card entering', 'class="card')
+        .replace(/(class="name-open"[^>]*?aria-label=")/, `$1${agent}, `);
       expect(titled, `${id}: the fixture's title`).not.toBe(card.rest);
       const rest = sentence(titled);
       expect(rest, `${id}: the fixture's state row`).not.toBe(titled);
@@ -481,16 +495,21 @@ describe('WORKING: the turn is over and subagents still run', () => {
     vi.useFakeTimers();
     const items = [item(1, 'Watch the Android CI build', 'testing', 'gh run watch 1841'), item(2, 'Sweep docs', 'coding', 'Editing docs.html')];
     const b = await boardWith(block(items, { done: 3 }), { status: 'planning', message: 'Reading the CI log' });
+    const r = motionRig(b);
     expect(strip()).toEqual(['0 idle', '1 planning', '0 coding', '0 testing', '0 blocked', '0 done']);
     const el = card(b);
-    ended(el, 'state-change');
-    ended(el, 'card-in');
 
     b.emit('session', after(items));
     expect(card(b)).toBe(el);
     expect(el.className).toContain('status-working');
     expect(el.className).not.toContain('status-testing');
-    expect(el.className).toContain('changed');
+    // A change of state like any other, and within the work lane: its
+    // reading rolls, and its edge takes a phase's mark once, in working's
+    // ink (docs/design/web-status-motion.md).
+    expect(el.className).not.toContain('changed');
+    expect(r.roll()).toHaveLength(1);
+    expect(r.marks().map((a) => a.frames.map((f) => f.opacity))).toEqual([[0, 0, 0.55, 0.55, 0]]);
+    expect(el.style.getPropertyValue('--mark-ink')).toBe('var(--st-working)');
     expect(el.dataset.status).toBe('working');
     expect(el.querySelector('.badge')!.textContent).toBe('working');
     // Its own mark, the branch, not coding's: state is never hue alone, and
@@ -543,11 +562,15 @@ describe('WORKING: the turn is over and subagents still run', () => {
   });
 });
 
+// A row moves only where the reader sees it move: in a frame that brings it,
+// on the board in front, the tab showing (docs/design/web-status-motion.md).
+// jsdom's tab is hidden unless it pretends to be drawn.
 describe('motion', () => {
   it('fades in a row that starts, and only that one', async () => {
     vi.useFakeTimers();
     const items = ten().slice(0, 2);
     const b = await boardWith(block(items, { done: 0 }));
+    tabShows(b);
     // A card's first paint has no news: nothing moves.
     expect(rows(b).some((r) => r.classList.contains('entering'))).toBe(false);
 
@@ -557,12 +580,20 @@ describe('motion', () => {
     // The class comes off when the animation says it is over.
     ended(rows(b)[2], 'row-in');
     expect(rows(b)[2].classList.contains('entering')).toBe(false);
+
+    // Out of sight, a row that starts is simply there when the reader comes
+    // back: the third finishes, and the fourth takes its slot in a hidden tab.
+    tabShows(b, false);
+    b.emit('session', session({ subtasks: block([...ten().slice(0, 2), ten()[3]], { done: 1 }) }));
+    expect(shown(b)).toEqual([key(1), key(2), key(4)]);
+    expect(rows(b).some((r) => /\b(entering|changed)\b/.test(r.className))).toBe(false);
   });
 
   it('moves a state cell into and out of blocked and into failed, and for nothing else', async () => {
     vi.useFakeTimers();
     let items = ten().slice(0, 3);
     const b = await boardWith(block(items, { done: 0 }));
+    tabShows(b);
     const changed = () => rows(b).map((r) => r.classList.contains('changed'));
 
     items = set(items, 3, { state: 'coding' });                 // planning → coding
@@ -588,6 +619,7 @@ describe('motion', () => {
     vi.useFakeTimers();
     const items = ten();
     const b = await boardWith(block(items));
+    tabShows(b);
     b.emit('session', session({ subtasks: block(items.filter((x) => x.n !== 2), { done: 16 }) }));
     const done = b.$('.card[data-id="s1"] .n[data-count="done"]')!;
     const more = b.$('.card[data-id="s1"] .n[data-count="more"]')!;
@@ -600,6 +632,7 @@ describe('motion', () => {
   it('replays nothing on a frame about another card', async () => {
     vi.useFakeTimers();
     const b = await loadBoard();
+    tabShows(b);
     b.emit('snapshot', [session({ subtasks: block(ten().slice(0, 1), { done: 0 }) }), session({ id: 's2', name: 'Other', host: null })]);
     b.emit('session', session({ subtasks: block(ten().slice(0, 2), { done: 0 }) }));
     const row = rows(b)[1];
@@ -746,6 +779,7 @@ describe('the session screen', () => {
     vi.useFakeTimers();
     const items = ten().slice(0, 3);
     const b = await boardWith(block(items, { done: 2 }));
+    tabShows(b);
     b.tap('s1', 'open');
     await open(b);
     const row = (n: number) => document.querySelector(`#dv-subs [data-sub="${key(n)}"]`) as HTMLElement;

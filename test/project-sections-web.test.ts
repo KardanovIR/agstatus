@@ -429,10 +429,13 @@ describe('project sections', () => {
 
   // The one move between sections, out of No project, is drawn, not
   // animated: the card moves as it stands, and so does the label it opens
-  // its new section with. A label rises in only beside a card that is new.
+  // its new section with. A label rises in only beside a card that is new,
+  // and only as news, which a first paint is not
+  // (docs/design/web-status-motion.md).
   it('draws a label in place when a card that moved opens its section', async () => {
     const b = await boardOf([at('n1', 1, { homeProject: '', project: '' }), at('a1', 2, { homeProject: 'acme-api' })]);
-    for (const label of b.$$('h2.section-label')) expect(label.classList.contains('entering')).toBe(true);
+    for (const label of b.$$('h2.section-label')) expect(label.classList.contains('entering')).toBe(false);
+    tabShows(b);
     b.emit('session', at('n1', 0, { homeProject: 'web', project: 'web' }));
     expect(layout(b)).toEqual(['# acme-api', 'a1', '# web', 'n1']);
     expect(b.$('h2[data-section="web"]')!.classList.contains('entering')).toBe(false);
@@ -457,6 +460,7 @@ describe('project sections', () => {
 
   it('adds a label with its section\'s first card, in its place, and takes it away with the last', async () => {
     const b = await boardOf([at('a1', 1, { homeProject: 'acme-api' }), at('z1', 2, { homeProject: 'zeta' })]);
+    tabShows(b);
     b.emit('session', at('m1', 0, { homeProject: 'Middle' }));
     expect(layout(b)).toEqual(['# acme-api', 'a1', '# Middle', 'm1', '# zeta', 'z1']);
     const label = b.$('h2[data-section="Middle"]');
@@ -1293,6 +1297,7 @@ describe('the needs-you bar', () => {
 
   it('leaves when the last block clears, inert while it goes, and hands its focus to the card it brought', async () => {
     const b = await boardOf([blocked('a', 1, 'acme-api'), at('c', 2, { homeProject: 'docs' })]);
+    tabShows(b);
     b.click(bar());
     bar().focus();
     b.emit('session', at('a', 0, { homeProject: 'acme-api', status: 'coding' }));
@@ -1307,6 +1312,19 @@ describe('the needs-you bar', () => {
     b.emit('session', blocked('c', 0, 'docs', { name: 'Docs' }));
     expect(bar().hidden).toBe(false);
     expect(barShows()).toEqual({ count: '1', name: 'Docs', where: '·in docs', verb: 'Show' });
+
+    // Out of sight it goes at once, never drawn leaving, and still hands its
+    // focus on first, to the card it named, while it can say which.
+    bar().focus();
+    tabShows(b, false);
+    let goneWhenFocused: boolean | null = null;
+    document.addEventListener('focus', () => { goneWhenFocused = bar().hidden; }, true);
+    b.emit('session', at('c', 0, { homeProject: 'docs', name: 'Docs', status: 'coding' }));
+    expect(document.activeElement).toBe(titleOf(b, 'c'));
+    expect(goneWhenFocused).toBe(false);
+    expect(bar().hidden).toBe(true);
+    expect(bar().classList.contains('leaving')).toBe(false);
+    expect(document.body.classList.contains('needs-up')).toBe(false);
   });
 
   it('hands its focus to the card it named, if it was never pressed', async () => {
@@ -1536,9 +1554,12 @@ describe('the needs-you bar', () => {
     vi.stubGlobal('getComputedStyle', () => ({ transform: 'matrix(1, 0, 0, 1, 0, 24.5)' }));
     location.hash = 'session/c';                       // a session's history over the board
     await b.settle();
+    // Where nothing moves the bar is gone at once, never drawn leaving.
     b.emit('session', at('a', 0, { homeProject: 'acme-api', status: 'coding' }));
-    expect(bar().classList.contains('leaving')).toBe(true);
+    expect(bar().hidden).toBe(true);
+    expect(bar().classList.contains('leaving')).toBe(false);
     b.emit('session', blocked('c', 0, 'docs'));
+    expect(bar().hidden).toBe(false);
     expect(bar().classList.contains('leaving')).toBe(false);
     expect(bar().classList.contains('entering')).toBe(false);
     expect(bar().style.getPropertyValue('--needs-from')).toBe('');
@@ -2357,13 +2378,15 @@ describe('the needs-you bar\'s beat', () => {
   });
 
   // jsdom runs no animation, so here an arrival lasts until its end is
-  // heard: a bar that arrived with the page, its end not yet heard ten
-  // seconds on, is still arriving, and a rise meanwhile is no beat.
+  // heard: a bar that arrived with a block, its end not yet heard ten
+  // seconds on, is still arriving, and a rise meanwhile is no beat. A live
+  // frame brings it: a first paint places it, with no arrival at all.
   it('keeps still while the bar is still arriving', async () => {
     vi.useFakeTimers();
     const b = await loadBoard();
     tabShows(b);
-    b.emit('snapshot', [blocked('w1', 1, 'web'), at('w2', 2, { homeProject: 'web' }), at('w3', 3, { homeProject: 'web' })]);
+    b.emit('snapshot', [at('w1', 1, { homeProject: 'web' }), at('w2', 2, { homeProject: 'web' }), at('w3', 3, { homeProject: 'web' })]);
+    b.emit('session', blocked('w1', 0, 'web'));
     const beats = watchBeats(b);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(bar().classList.contains('entering')).toBe(true);

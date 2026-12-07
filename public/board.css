@@ -225,24 +225,64 @@ body {
   animation: card-in var(--d-slow) var(--ease) both;
 }
 
-/* A state change earns one brief lift of the card's own edge, and its surface
- * crosses to the new tint instead of jumping.
+/* A change of state, where the card stands (app.js, "A change of state,
+ * shown"): the reading rolls up one line in a window one line tall, the
+ * card's surface and edge ease to the new state's colours, and the edge takes
+ * a mark in the new state's ink. Everything here is at rest what the card is,
+ * and app.js animates from the old look to it: the strip by its transform,
+ * the mark by its opacity, the card's own surface and edge by their colours.
+ * It does so only for news the reader sees arrive, and never under reduced
+ * motion but for a held mark. So a motion lost to a repaint, or never
+ * started, is a change drawn in one frame.
  *
- * Only a state change. The transition used to sit on .card itself, so anything
- * that moved the surface was drawn as news — and a stale card's surface moves
- * on the board's own clock (card.css, "Stale"). `transition: none` on
- * .card.stale would not have been enough: whether a transition runs is decided
- * by the style after the change, so taking .stale off when the agent spoke
- * again would still have faded the tint back in. Here, a stale card that hears
- * from its agent in the same state is simply drawn fresh, as on iOS; one that
- * hears a new state gets this, like any other change of state. */
-@keyframes state-change {
-  50% { border-color: var(--state); }
+ * The window: the row's width, one line tall. The newest reading is in
+ * flow and first, so the window is as tall as it always was and the row
+ * lays out exactly as before; a roll in flight puts the readings it comes
+ * from above it, each in its own state's ink (--state on the line). */
+.reading {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: visible;
+  overflow-y: clip;
 }
 
-.card.changed {
-  animation: state-change 900ms var(--ease);
-  transition: border-color var(--d-mid) var(--ease), background var(--d-mid) var(--ease);
+.reading-strip {
+  display: block;
+  position: relative;
+}
+
+.reading-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.reading-line.was {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(-100% * var(--up));
+}
+
+/* The mark: the edge in the ink of the change it reports (--mark-ink, set
+ * by app.js), exactly over the card's own 1px edge. Transparent at rest. */
+.card::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border: 1px solid var(--mark-ink, transparent);
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+}
+
+/* Forced colours paint every state alike: the mark is the system's
+ * highlight, two pixels, and stays it while an ink eases. */
+@media (forced-colors: active) {
+  .card::after {
+    forced-color-adjust: none;
+    border: 2px solid Highlight;
+    border-color: Highlight !important;
+  }
 }
 
 /* A subagent row moves when it starts, finishes or is blocked, and at no

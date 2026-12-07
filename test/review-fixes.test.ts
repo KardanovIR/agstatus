@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import request from 'supertest';
 import { configFromEnv } from '../src/config';
 import { makeApp } from './helpers';
-import { loadBoard, session, online, HISTORY, type Board } from './board-harness';
+import { loadBoard, session, online, HISTORY, motionRig, type Board } from './board-harness';
 
 describe('configFromEnv hardening', () => {
   it('TRUST_PROXY only enables on "1" or "true"', () => {
@@ -219,38 +219,41 @@ describe('board script: focus lifecycle', () => {
   it('swaps the status class on the card it already has, and marks the change', async () => {
     vi.useFakeTimers();
     const b = await loadBoard();
+    // What the change asks Web Animations for, which jsdom has none of
+    // (docs/design/web-status-motion.md).
+    const r = motionRig(b);
     b.emit('machines', online());
     b.emit('snapshot', [session()]);
     const card = b.$('.card') as HTMLElement;
     expect(card.className).toContain('status-coding');
+    // A first paint is not news: it rises in no more than it rolls.
+    expect(card.className).not.toContain('entering');
+    expect(r.played).toHaveLength(0);
 
     b.emit('session', session({ status: 'blocked', message: 'needs approval' }));
     expect(b.$('.card')).toBe(card);
     expect(card.className).toContain('status-blocked');
     expect(card.className).not.toContain('status-coding');
-    // `.changed` is what board.css animates; it is cleared on animationend,
-    // which jsdom never fires, so seeing it here is exactly the assertion.
-    expect(card.className).toContain('changed');
-    expect(card.querySelector('.badge')!.textContent).toBe('blocked');
-
-    // ...and clears when the animation reports it is over, which is the only
-    // thing that lets the NEXT change re-trigger it. jsdom runs no animations,
-    // so the event is delivered by hand; what is under test is the handler.
-    const end = (name: string) => {
-      const e = card.ownerDocument.createEvent('Event');
-      e.initEvent('animationend', true, true);
-      (e as unknown as { animationName: string }).animationName = name;
-      card.dispatchEvent(e);
-    };
-    end('state-change');
+    // No class carries the change: the card asks for its reading to roll up
+    // to the new one and for its own colours to ease from those it showed.
+    // Into BLOCKED its edge takes no mark, the needs-you bar being the alarm.
     expect(card.className).not.toContain('changed');
-    end('card-in');
-    expect(card.className).not.toContain('entering');
+    expect(card.querySelector('.reading-line .badge')!.textContent).toBe('blocked');
+    expect(r.roll()).toHaveLength(1);
+    expect(r.ease(card)).toHaveLength(1);
+    expect(r.marks()).toHaveLength(0);
 
-    // A second change re-arms it, which it could not do if the class had stuck.
+    // A second change asks again, whatever the first left behind: there is
+    // no class to clear first, so nothing can stick and stop the card
+    // reporting. Out of BLOCKED is a turn, marked in full ink.
+    await r.advance(1000);
     b.emit('session', session({ status: 'done', message: 'finished' }));
     expect(b.$('.card')).toBe(card);
-    expect(card.className).toContain('changed');
+    expect(card.className).not.toContain('changed');
+    expect(r.roll()).toHaveLength(1);
+    expect(r.ease(card)).toHaveLength(1);
+    expect(r.marks().map((a) => a.frames.map((f) => f.opacity))).toEqual([[0, 0, 1, 0]]);
+    expect(card.style.getPropertyValue('--mark-ink')).toBe('var(--st-done)');
   });
 
   // Four states that need nothing from you are quiet outlines and `blocked` is
@@ -366,19 +369,29 @@ describe('board script: focus lifecycle', () => {
     it('is drawn fresh, not as a change of state, when its agent speaks again', async () => {
       vi.useFakeTimers();
       const b = await loadBoard();
+      const r = motionRig(b);
       b.emit('snapshot', [session({ host: null, updatedAt: Date.now() - 14 * MIN })]);
       const card = b.$('.card') as HTMLElement;
       expect(card.classList.contains('stale')).toBe(true);
 
+      // Heard from again in the same state: its tint eases back, as on the
+      // iPhone, and nothing else moves: one reading, no roll and no mark.
       b.emit('session', session({ host: null, message: 'editing src/store.ts' }));
       expect(b.$('.card')).toBe(card);
       expect(card.classList.contains('stale')).toBe(false);
       expect(card.classList.contains('changed')).toBe(false);
       expect(card.querySelector('.ts-ago')!.textContent).toBe('just now');
+      expect(card.querySelectorAll('.reading-line')).toHaveLength(1);
+      expect(r.ease(card)).toHaveLength(1);
+      expect(r.roll()).toHaveLength(0);
+      expect(r.marks()).toHaveLength(0);
 
-      // A new state is still a change, stale or not.
+      // A new state is still a change, stale or not: into BLOCKED it rolls,
+      // and takes no mark.
+      await r.advance(1000);
       b.emit('session', session({ host: null, status: 'blocked', message: 'needs approval' }));
-      expect(card.classList.contains('changed')).toBe(true);
+      expect(r.roll()).toHaveLength(1);
+      expect(r.marks()).toHaveLength(0);
     });
 
     // A reader moving by Tab or by buttons lands on the title and heard only

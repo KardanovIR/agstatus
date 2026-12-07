@@ -1112,7 +1112,13 @@
   // one — whose markup is then exactly what it was before subagents existed.
   // The stale form is keyed on the session's own status, as it was: whether
   // the card is stale is patchCard's call, and never while a subagent runs.
-  function cardInner(s, shown, rows) {
+  //
+  // The face the eye reads, the marks and the badge, stands in a window one
+  // line tall (.reading, hidden from the tree with everything in it), where
+  // a change of state rolls it ("A change of state, shown"). `was` holds the
+  // readings a roll in flight still shows above it, oldest first; at rest it
+  // is empty, and the window holds the face alone, laid out as it was.
+  function cardInner(s, shown, rows, was = []) {
     const working = ACTIVE_STATUSES.has(s.status);
     const stateId = `card-${s.id}-state`;
     const msgId = `card-${s.id}-msg`;
@@ -1125,59 +1131,394 @@
             ><span class="name-more" aria-hidden="true">›</span></button>
           <button class="dismiss" type="button" data-dismiss="${escape(s.id)}" aria-label="Dismiss session" title="Dismiss">×</button>
         </div>
-        <div class="card-state-row">${stateMark(shown)}${working ? STALE_MARK : ''}<span class="badge" aria-hidden="true">${
-          escape(shown)}</span><span class="sr-only" id="${escape(stateId)}">${escape(stateWord(shown))}${
+        <div class="card-state-row"><span class="reading" aria-hidden="true"><span class="reading-strip"><span class="reading-line">${
+          stateMark(shown)}${working ? STALE_MARK : ''}<span class="badge" aria-hidden="true">${escape(shown)}</span></span>${
+          readingWas(was)}</span></span><span class="sr-only" id="${escape(stateId)}">${escape(stateWord(shown))}${
           working ? staleSaid(s) : ''}.</span></div>
       </div>${
         s.message ? `<p class="message" id="${escape(msgId)}">${escape(s.message)}</p>` : ''
       }${rows}${cardMeta(s)}${renderFocus(s)}`;
   }
 
+  /**
+   * Brings a card up to date, and returns what moves on it once it is in
+   * place: `{ rec, change, painted }`, or null. `change` is a change of
+   * state, or a stale card heard from again, read before the card changes
+   * (changeOf); `painted` whether its markup was replaced, which takes a
+   * roll in flight with it (seatRoll puts it back).
+   */
   function patchCard(rec, s) {
     const { el } = rec;
     const sub = subtasksOf(s);
-    // Class, edge lift, stale timer and data-status all follow what the card
-    // wears, so entering or leaving WORKING is a state change like any other.
+    // Class, stale timer and data-status all follow what the card wears, so
+    // entering or leaving WORKING is a state change like any other.
     const shown = display(s);
     const prev = el.dataset.status;
-    if (prev !== shown) {
-      if (prev) {
-        const gone = statusClass(prev);
-        if (gone) el.classList.remove(gone);
-        // One brief lift of the card's own edge, and only on a real change —
-        // never on a card's first paint, where there is no news yet. The class
-        // is removed on `animationend`, which is what lets the next change
-        // re-trigger it without a forced reflow inside this loop.
-        el.classList.add('changed');
-      }
-      const now = statusClass(shown);
-      if (now) el.classList.add(now);
-      el.dataset.status = shown;
-    }
     // Never dimmed while a subagent runs. Subagents post when their status
     // class changes, and otherwise at most once a minute when what they do
     // changes, so one in a long command can be silent for many minutes and
     // still be working; the server expires rows that really went quiet.
     // Without data-active-since the 15s timer below leaves the card alone too.
     const active = ACTIVE_STATUSES.has(shown) && !(sub && sub.running > 0);
+    const stale = active && Date.now() - s.updatedAt > STALE_MS;
+    const wasStale = el.classList.contains('stale');
+    // Never on a card's first paint, where there is no news yet.
+    const change = (prev && prev !== shown) || (wasStale && !stale)
+      ? changeOf(rec, prev, shown, wasStale, stale) : null;
+    if (prev !== shown) {
+      if (prev) {
+        const gone = statusClass(prev);
+        if (gone) el.classList.remove(gone);
+      }
+      const now = statusClass(shown);
+      if (now) el.classList.add(now);
+      el.dataset.status = shown;
+    }
     if (active) el.dataset.activeSince = String(s.updatedAt);
     else delete el.dataset.activeSince;
-    el.classList.toggle('stale', active && Date.now() - s.updatedAt > STALE_MS);
+    el.classList.toggle('stale', stale);
 
     const before = subs.get(s.id);
     const block = sub ? subsBlock(s, sub) : null;
     if (block) subs.set(s.id, { ledger: block.ledger, rows: block.rows, counts: block.counts });
     else forgetSubs(s.id);
 
-    const inner = cardInner(s, shown, block ? block.html : '');
-    if (rec.inner === inner) return;
+    // Going stale is drawn: whatever moves on the card ends with it.
+    const ended = stale && !wasStale && Boolean((rec.rolls && rec.rolls.length) || rec.easeAnim || rec.mark);
+    if (ended) stopMotion(rec);
+    const was = readingTo(rec, change);
+    const rows = block ? block.html : '';
+    const inner = cardInner(s, shown, rows, was);
+    if (rec.inner === inner) return change || ended ? { rec, change, painted: false, ended } : null;
     const news = rec.inner !== '';   // a card's first paint has no news to move
     rec.inner = inner;
+    rec.rest = was.length ? cardInner(s, shown, rows) : inner;   // what land() leaves
     paint(el, inner);
-    if (block && news) moveSubs(el, before, block);
+    if (block && news && moves()) moveSubs(el, before, block);
+    return { rec, change, painted: true, ended };
   }
 
-  function renderGrid() {
+  // ---- A change of state, shown ---------------------------------------------
+  //
+  // docs/design/web-status-motion.md. The iPad's and the iPhone's motion for a
+  // card whose state changes where it stands: the reading (glyph and word)
+  // rolls up one line in a window one line tall, the surface and edge ease to
+  // the new colours, and the edge takes a mark in the new state's ink: about
+  // half strength for a change within a lane (a phase), full for a change
+  // between lanes (a turn). Into BLOCKED it rolls and eases and takes no
+  // mark: the needs-you bar is the alarm.
+  //
+  // One rule makes it sturdy: the card's markup and classes always hold the
+  // state it is in, and every animation runs from the old look to that. An
+  // animation lost with a repaint, cancelled, or never started is a change
+  // drawn in one frame, never a word cut or two words at rest. The strip
+  // moves by its transform and the mark (.card::after) by its opacity; the
+  // colours on the card itself, its surface and edge, ease by colour, as a
+  // showing mark's ink does. One clock, the document timeline's: a roll, a
+  // mark and an ink are due or showing by their own times, so a repaint or a
+  // move puts each back where those times have it.
+  const ROLL_MS = 400;          // the roll, and the colours' ease
+  const UNSEEN_MS = 60;         // a change this soon after a roll sets off, or before a waiting one does, takes its place
+  const NEXT_MS = 300;          // a card's next roll sets off no sooner than this after its last: the phone's landed hold, per card
+  const LAND_MS = 34;           // the strip goes this long after its last roll lands
+  const MARK_APART_MS = 2000;   // a phase is marked at most once in this long (a turn restarts it)
+  const MARK_GONE = 0.05;       // a mark fainter than this is not showing
+  const PHASE_PEAK = 0.55;      // a phase's ink over the edge
+  const PHASE_PEAK_MORE = 0.70; // under prefers-contrast: more
+  const INK_EASE = 'cubic-bezier(0.6, 0, 0.4, 1)';
+
+  /** A CSS cubic-bezier, and the same curve as a function, for a mark's opacity at a time. */
+  function bezier(x1, y1, x2, y2) {
+    const cx = 3 * x1; const bx = 3 * (x2 - x1) - cx; const ax = 1 - cx - bx;
+    const cy = 3 * y1; const by = 3 * (y2 - y1) - cy; const ay = 1 - cy - by;
+    const X = (u) => ((ax * u + bx) * u + cx) * u;
+    const fn = (x) => {
+      if (x <= 0) return 0;
+      if (x >= 1) return 1;
+      let lo = 0; let hi = 1; let u = x;
+      for (let i = 0; i < 30 && hi - lo > 1e-7; i += 1) {
+        if (X(u) < x) lo = u; else hi = u;
+        u = (lo + hi) / 2;
+      }
+      return ((ay * u + by) * u + cy) * u;
+    };
+    return { css: `cubic-bezier(${x1}, ${y1}, ${x2}, ${y2})`, fn };
+  }
+  const HOLD = { css: 'linear', fn: (u) => u };
+  const RISE = bezier(0, 0, 0.58, 1);     // up: Core Animation's ease-out
+  const FALL = bezier(0.4, 0, 0.2, 1);    // down, for longer than it came
+
+  // The marks, from the change (ms): opacity `values` at `times`, each step eased.
+  const PHASE_MARK = (p) => ({ values: [0, 0, p, p, 0], times: [0, 180, 300, 450, 1050], eases: [HOLD, RISE, HOLD, FALL] });
+  const TURN_MARK = (s) => ({ values: [s, s, 1, 0], times: [0, 180, 280, 1080], eases: [HOLD, RISE, FALL] });
+  const HELD_PHASE = (p) => ({ values: [p, p, 0], times: [0, 1600, 2000], eases: [HOLD, FALL] });
+  const HELD_TURN = () => ({ values: [1, 1, 0], times: [0, 2700, 3000], eases: [HOLD, FALL] });
+  const LOSS = (s) => ({ values: [s, 0], times: [0, 120], eases: [FALL] });
+  // The iPad's columns: a change between two is a turn, within one a phase.
+  const LANE = { planning: 1, coding: 1, testing: 1, working: 1, done: 2, idle: 2, blocked: 3 };
+
+  /** The iPad's glide: speed u²(1−u)⁴, so it sets off and lands without a jolt, and never goes past. */
+  const glide = (u) => (u <= 0 ? 0 : u >= 1 ? 1
+    : u * u * u * (35 + u * (-105 + u * (126 + u * (-70 + u * 15)))));
+  const GLIDE = `linear(${Array.from({ length: 41 }, (_, i) => +glide(i / 40).toFixed(4)).join(', ')})`;
+
+  /** The document timeline's time, which animations start on; the page's clock where there is none. */
+  const motionNow = () => {
+    const t = document.timeline ? document.timeline.currentTime : null;
+    return typeof t === 'number' ? t : Date.now();
+  };
+
+  // Whether the render in progress brings news the reader sees arrive: a
+  // session's frame, a removal, a dismissal, a footer pressed. A snapshot, a
+  // fetch, presence and the breakpoint are not (renderGrid's callers say).
+  let live = false;
+  /** Whether this render may move anything: live, the board in front, motion not reduced. */
+  const moves = () => live && boardInFront() && !reducedMotion();
+  const contrastMore = () => typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-contrast: more)').matches;
+
+  /** A state's ink, as a value for --state or --mark-ink. */
+  const inkOf = (v) => `var(--st-${DISPLAY_STATUSES.includes(v) ? v : 'idle'})`;
+
+  /** The readings a roll in flight still shows above the newest, oldest first, each in its own ink. */
+  const readingWas = (was) => was.map((w, i) => `<span class="reading-line was" style="--up:${
+    was.length - i};--state:${inkOf(w)}">${stateMark(w)}<span class="badge">${escape(w)}</span></span>`).join('');
+
+  /** el.animate where there is one, started at `start` on the timeline; none is a change drawn. */
+  function animate(el, frames, options, start) {
+    if (typeof el.animate !== 'function') return null;
+    try {
+      const a = el.animate(frames, options);
+      if (typeof start === 'number') a.startTime = start;
+      return a;
+    } catch {
+      return null;
+    }
+  }
+
+  /** `plan`'s opacity `ms` after it began: its own times, never the animation's. */
+  function opacityAt(plan, ms) {
+    const { values, times, eases } = plan;
+    if (ms <= 0) return values[0];
+    for (let i = 1; i < times.length; i += 1) {
+      if (ms < times[i]) {
+        const u = (ms - times[i - 1]) / (times[i] - times[i - 1]);
+        return values[i - 1] + (values[i] - values[i - 1]) * eases[i - 1].fn(u);
+      }
+    }
+    return values[values.length - 1];
+  }
+
+  /**
+   * What a change does, decided before the card changes: `rolled` (live, in
+   * front), `marked` (the same under reduced motion: no roll, no ease, a
+   * held mark) or `drawn` (not live, not in front, a status this page does
+   * not know, or a card the board can no longer vouch for).
+   */
+  function changeOf(rec, was, now, wasStale, stale) {
+    const known = Boolean(LANE[was] && LANE[now]);
+    const kind = !live || !boardInFront() || stale || !known ? 'drawn' : reducedMotion() ? 'marked' : 'rolled';
+    const t = motionNow();
+    return { kind, was, now, wasStale, t, look: kind === 'rolled' ? lookOf(rec) : null };
+  }
+
+  /**
+   * The surface and edge the card shows now, an ease in flight included:
+   * read before its class changes, as the ease's first keyframe.
+   */
+  function lookOf(rec) {
+    if (typeof getComputedStyle !== 'function') return null;
+    const cs = getComputedStyle(rec.el);
+    return { backgroundColor: cs.backgroundColor, borderColor: cs.borderTopColor };
+  }
+
+  /**
+   * The strip's readings above the newest after `change`. Rolls that have
+   * landed leave it. A rolled change adds a roll, set off now or, while the
+   * last is under NEXT_MS old, when it is: at most one waits, as on the
+   * phone, so a burst never runs the strip faster than one roll. `change.at`
+   * is when the change's reading sets off. A change before the last roll's
+   * reading has shown (UNSEEN_MS after it sets off, which may be later)
+   * takes its place, or undoes it when it goes back. A drawn, marked or
+   * waking change empties it.
+   */
+  function readingTo(rec, change) {
+    rec.was = rec.was || [];
+    rec.rolls = rec.rolls || [];
+    const t = change ? change.t : motionNow();
+    while (rec.rolls.length && t - rec.rolls[0] >= ROLL_MS) { rec.rolls.shift(); rec.was.shift(); }
+    if (!change || change.was === change.now) return rec.was;
+    if (change.kind !== 'rolled' || change.wasStale) { rec.was = []; rec.rolls = []; return rec.was; }
+    const last = rec.rolls.length ? rec.rolls[rec.rolls.length - 1] : -Infinity;
+    if (t < last + UNSEEN_MS) {
+      if (rec.was[rec.was.length - 1] === change.now) { rec.was.pop(); rec.rolls.pop(); }
+      else change.at = Math.max(t, last);
+      return rec.was;
+    }
+    const at = Math.max(t, last + NEXT_MS);
+    rec.was.push(change.was);
+    rec.rolls.push(at);
+    change.at = at;
+    return rec.was;
+  }
+
+  /**
+   * The strip in motion on the node the last paint made: every roll in
+   * flight summed and sampled, started where the first set off, so a
+   * repaint mid-roll carries on from where the strip is and a roll that
+   * comes while another runs adds to it from rest. Landed, the strip goes.
+   */
+  function seatRoll(rec) {
+    if (rec.roll) { rec.roll.cancel(); rec.roll = null; }
+    clearTimeout(rec.landing);
+    rec.landing = 0;
+    const rolls = rec.rolls || [];
+    if (rolls.length === 0) return;
+    const strip = rec.el.querySelector('.reading-strip');
+    if (!strip) return;
+    const t0 = rolls[0];
+    const span = rolls[rolls.length - 1] + ROLL_MS - t0;
+    const n = Math.max(32, Math.ceil(span / 12.5));
+    const frames = [];
+    for (let k = 0; k <= n; k += 1) {
+      const t = t0 + (span * k) / n;
+      let left = 0;
+      for (const r of rolls) left += 1 - glide((t - r) / ROLL_MS);   // a roll still waiting counts a whole line
+      frames.push({ offset: k / n, transform: `translateY(${(left * 100).toFixed(3)}%)` });
+    }
+    rec.roll = animate(strip, frames, { duration: span }, t0);
+    rec.landing = setTimeout(() => land(rec), Math.max(0, t0 + span - motionNow()) + LAND_MS);
+  }
+
+  /**
+   * Landed, or stopped: the readings above the newest leave the strip
+   * without a repaint, so focus, a selection and a screen reader's place
+   * stay where they are, and the card's markup is its rest markup again.
+   */
+  function land(rec) {
+    clearTimeout(rec.landing);
+    rec.landing = 0;
+    rec.rolls = [];
+    rec.was = [];
+    if (rec.roll) { rec.roll.cancel(); rec.roll = null; }
+    for (const line of rec.el.querySelectorAll('.reading-line.was')) line.remove();
+    if (rec.rest) { rec.inner = rec.rest; painted.set(rec.el, rec.rest); }
+  }
+
+  /** Everything moving on a card ends where it was going: the card drawn at rest. */
+  function stopMotion(rec) {
+    for (const key of ['easeAnim', 'markAnim', 'inkAnim']) if (rec[key]) { rec[key].cancel(); rec[key] = null; }
+    rec.mark = null;
+    rec.ink = null;
+    land(rec);
+  }
+
+  /**
+   * The surface and edge, from what showed to the new state's own, on the
+   * glide; any other change drawn. On the card itself, whose animations
+   * outlive a repaint of its inside and a move.
+   */
+  function easeColours(rec, change) {
+    if (rec.easeAnim) { rec.easeAnim.cancel(); rec.easeAnim = null; }
+    if (change.kind === 'rolled' && change.look) {
+      rec.easeAnim = animate(rec.el, [change.look, {}], { duration: ROLL_MS, easing: GLIDE }, change.t);
+    }
+  }
+
+  /** Plays a plan on the edge's mark from t, in the ink already set. */
+  function playMark(rec, plan, t) {
+    const { times } = plan;
+    rec.mark = { ...plan, begin: t, length: times[times.length - 1] };
+  }
+
+  /**
+   * The mark and its ink, made again from their plans at their own times:
+   * after a change, and after a move, which takes a pseudo-element's
+   * animations with it.
+   */
+  function seatLayers(rec) {
+    const t = motionNow();
+    for (const key of ['markAnim', 'inkAnim']) if (rec[key]) { rec[key].cancel(); rec[key] = null; }
+    const m = rec.mark;
+    if (m && t < m.begin + m.length) {
+      rec.markAnim = animate(rec.el, m.values.map((v, i) => ({
+        opacity: v, offset: m.times[i] / m.length, easing: i < m.eases.length ? m.eases[i].css : 'linear',
+      })), { duration: m.length, pseudoElement: '::after' }, m.begin);
+    } else rec.mark = null;
+    if (rec.ink && t - rec.ink.t < ROLL_MS) {   // an ink that waits for its reading holds the old one till then
+      rec.inkAnim = animate(rec.el, [{ borderColor: rec.ink.from, offset: 0 }],
+        { duration: ROLL_MS, easing: INK_EASE, fill: 'backwards', pseudoElement: '::after' }, rec.ink.t);
+    } else rec.ink = null;
+  }
+
+  /**
+   * The mark a change takes (the iPhone's ReadingMark.inPlace and
+   * markInPlace). Its ink is the new state's, eased from the colour that
+   * shows wherever a mark shows. A turn plays full ink, rising from whatever
+   * shows; a phase about half, unless a mark shows or one rose less than 2 s
+   * before: a glint, which only re-inks the mark due or showing, as its
+   * reading sets off. Into BLOCKED, or drawn: none, and a mark due or
+   * showing goes in 0.12 s, in the ink it came in. Red is never a mark.
+   */
+  function markChange(rec, change) {
+    const { kind, was, now, t } = change;
+    if (was === now) return;
+    const m = rec.mark;
+    const due = Boolean(m) && t < m.begin + m.length;
+    const showing = due ? opacityAt(m, t - m.begin) : 0;
+    if (kind === 'drawn' || now === 'blocked') {
+      if (!due) return;
+      if (showing > 0.001) playMark(rec, LOSS(showing), t);
+      else rec.mark = null;
+      return;
+    }
+    const turn = LANE[was] !== LANE[now];
+    const glint = !turn && (showing >= MARK_GONE || t - (rec.rose ?? -Infinity) < MARK_APART_MS);
+    if (glint && !due) return;
+    const at = glint && change.at !== undefined ? change.at : t;
+    const seen = due && (showing > 0.001 || opacityAt(m, at - m.begin) > 0.001);
+    const from = kind === 'rolled' && seen && typeof getComputedStyle === 'function'
+      ? getComputedStyle(rec.el, '::after').borderTopColor : null;
+    rec.el.style.setProperty('--mark-ink', inkOf(now));
+    rec.ink = from ? { from, t: at } : null;
+    if (glint) return;
+    const p = contrastMore() ? PHASE_PEAK_MORE : PHASE_PEAK;
+    const s = Math.min(1, Math.max(0, showing));
+    playMark(rec, turn ? (kind === 'marked' ? HELD_TURN() : TURN_MARK(s))
+      : (kind === 'marked' ? HELD_PHASE(p) : PHASE_MARK(p)), t);
+    rec.rose = t;
+  }
+
+  /**
+   * What moves on a card once it is in place: a change's plans; the strip
+   * on whatever node the last paint made; and the layers where a change
+   * planned them or a move took their animations.
+   */
+  function moveCard(rec, { change, moved }) {
+    if (change) {
+      easeColours(rec, change);
+      markChange(rec, change);
+    }
+    seatRoll(rec);
+    if (change || moved) seatLayers(rec);
+  }
+
+  /**
+   * Draws the board. `news` when the render brings news the reader sees
+   * arrive (`live`, above), which alone may move anything; a render inside
+   * another leaves the outer one's as it found it.
+   */
+  function renderGrid(news = false) {
+    const outer = live;
+    live = news;
+    try {
+      drawGrid();
+    } finally {
+      live = outer;
+    }
+  }
+
+  function drawGrid() {
     const list = arrange();
     renderStats(list);
     renderUsage(); // session changes can change which sources' bars are shown
@@ -1188,28 +1529,30 @@
 
     let withSubs = false;
     const born = new Set();   // the cards this render made
+    const moving = new Map(); // cards painted, changed or moved: rec → { change, moved }
     for (const s of list) {
       if (subtasksOf(s)) withSubs = true;
       let rec = cards.get(s.id);
       if (!rec) {
         born.add(s.id);
         const el = document.createElement('article');
-        el.className = 'card entering';
+        // Rises in only as news: never on a first paint, a reconnect or a
+        // fetch, nor where the reader is not looking, where it would wait
+        // and play on the way back.
+        el.className = moves() ? 'card entering' : 'card';
         el.dataset.id = s.id;
         // Both events, not just animationend: an animation that is cancelled —
-        // the card hidden mid-flight, the sheet swapped — never ends, and a
-        // `.changed` left behind cannot be re-added, so the card would stop
-        // reporting its next state change.
+        // the card hidden mid-flight, the sheet swapped — never ends.
         const settle = (e) => {
           if (e.animationName === 'card-in') el.classList.remove('entering');
-          if (e.animationName === 'state-change') el.classList.remove('changed');
         };
         el.addEventListener('animationend', settle);
         el.addEventListener('animationcancel', settle);
         rec = { el, inner: '' };
         cards.set(s.id, rec);
       }
-      patchCard(rec, s);
+      const m = patchCard(rec, s);
+      if (m) moving.set(rec, { change: m.change, moved: m.ended });
     }
 
     // Ordering in one pass: each section's label, then its cards. A node is
@@ -1234,6 +1577,7 @@
     for (const key of [...labels.keys()]) if (!drawn.has(key)) dropLabels(key);
     for (const [id, rec] of cards) {
       if (state.has(id)) continue;
+      clearTimeout(rec.landing);
       rec.el.remove();
       cards.delete(id);
     }
@@ -1241,12 +1585,19 @@
     let anchor = null;
     const place = (el) => {
       const next = anchor ? anchor.nextSibling : gridEl.firstChild;
-      if (next !== el) gridEl.insertBefore(el, next);
+      if (next !== el) {
+        gridEl.insertBefore(el, next);
+        // A card moved loses its mark's animations, which are on its
+        // ::after: seated again below, at their own times. Anything that
+        // moves a card must come through here, or a move cuts its mark.
+        const rec = el.classList.contains('card') ? cards.get(el.dataset.id) : null;
+        if (rec) moving.set(rec, { change: moving.has(rec) ? moving.get(rec).change : null, moved: true });
+      }
       anchor = el;
     };
     const painted = [];
     for (const { key, sessions } of sections) {
-      const label = labelFor(key, sessions.length, born.has(sessions[0].id));
+      const label = labelFor(key, sessions.length, born.has(sessions[0].id) && moves());
       if (label.painted) painted.push(label.el);
       place(label.el);
       for (const s of sessions) place(cards.get(s.id).el);
@@ -1255,6 +1606,9 @@
     // In place now, so there is a line to measure.
     for (const el of painted) fitLabel(el);
     if (held && held.isConnected && document.activeElement !== held) held.focus({ preventScroll: true });
+    // In place, and in the frame that draws them: the old colours and the
+    // strip's start are on screen with the new classes, never a frame after.
+    for (const [rec, how] of moving) moveCard(rec, how);
 
     // Each card keeps its own height while any of them carries subagent rows
     // (board.css), so a short card does not stretch beside a tall one.
@@ -1288,6 +1642,14 @@
 
   const reducedMotion = () => typeof window.matchMedia === 'function'
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // Reduced motion turned on ends whatever moves on the cards, there and then.
+  if (typeof window.matchMedia === 'function') {
+    const rm = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (rm && typeof rm.addEventListener === 'function') {
+      rm.addEventListener('change', () => { if (rm.matches) for (const rec of cards.values()) stopMotion(rec); });
+    }
+  }
 
   /** Whether the board is in front of the reader: the tab showing, and no detail screen over it. */
   const boardInFront = () => !document.hidden && !document.body.classList.contains('detail-open');
@@ -1390,9 +1752,12 @@
   }
 
   // Enters from the bottom edge when the first block lands and leaves when
-  // none remain: motion for news, and in place under reduced motion, where
-  // board.css takes every animation to nothing. Leaving, it is inert, so it
-  // can be neither pressed nor reached while it goes.
+  // none remain: motion for news, which a live frame brings (renderGrid's
+  // `news`). A first paint, a reconnect's snapshot or a fetch puts it in its
+  // place, or takes it away, in one frame, as iOS does; so does reduced
+  // motion, where it never takes the class at all, so no first keyframe is
+  // drawn. Leaving, it is inert, so it can be neither pressed nor reached
+  // while it goes.
   //
   // It moves only where the reader sees it move: on the board in front, the
   // tab showing and no detail screen over it. A bar whose first block lands
@@ -1425,7 +1790,7 @@
     needsEl.style.removeProperty('--needs-leave-from');
     needsEl.removeAttribute('inert');
     needsEl.hidden = false;
-    if (boardInFront() && (fresh || drop > 0)) {
+    if (moves() && (fresh || drop > 0)) {
       if (drop > 0) needsEl.style.setProperty('--needs-from', `${drop}px`);
       needsEl.classList.add('entering');
     }
@@ -1472,10 +1837,11 @@
       needsEl.removeAttribute('aria-label');
       document.body.classList.remove('needs-up');
     };
-    // Its animation's end, or a moment past it where none runs: under
-    // reduced motion, and where the board is not in front, so that a reader
-    // who comes back finds it gone rather than going.
-    leaveTimer = setTimeout(gone, reducedMotion() || !boardInFront() ? 0 : 400);
+    // Its animation's end; or at once where nothing moves (not live, under
+    // reduced motion, the board not in front), so that the class is never
+    // drawn and a reader who comes back finds it gone rather than going.
+    if (!moves()) { gone(); return; }
+    leaveTimer = setTimeout(gone, 400);
   }
 
   /**
@@ -1861,7 +2227,7 @@
     // Nor the slots, or the opened-in-place list, of its subagents.
     setFocus(id, null);
     forgetSubs(id);
-    renderGrid();
+    renderGrid(true);
     try {
       const res = await fetch(`${BASE}/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
       if (!res.ok) await refreshSessions();
@@ -2146,7 +2512,7 @@
       const id = foot.dataset.foot;
       if (foot.hasAttribute('aria-expanded')) {
         if (expanded.has(id)) expanded.delete(id); else expanded.add(id);
-        renderGrid();
+        renderGrid(true);
         return;
       }
       opener = { id, foot: true };
@@ -2161,7 +2527,7 @@
 
   // Motion classes come off when their animation does, cancelled included,
   // so the next change can put them back. Delegated, because a repaint makes
-  // new rows; the card's own `entering`/`changed` are handled on the card.
+  // new rows; the card's own `entering` is handled on the card.
   // The session screen's rows move for the same news, so it listens too.
   const settleSub = (e) => {
     const el = e.target;
@@ -2265,9 +2631,9 @@
       const was = state.get(s.id);
       state.set(s.id, s);
       pruneFocus();
-      renderGrid();
+      renderGrid(true);
       if (s.status === 'blocked' && !(was && was.status === 'blocked')) gatherBlock(s.id);
-      if (screen && screen.id === s.id) paintScreenSubs();
+      if (screen && screen.id === s.id) paintScreenSubs(true);
     });
 
     es.addEventListener('remove', (e) => {
@@ -2275,7 +2641,7 @@
       state.delete(id);
       setFocus(id, null);
       forgetSubs(id);
-      renderGrid();
+      renderGrid(true);
       if (screen && screen.id === id) paintScreenSubs();
     });
 
@@ -3171,7 +3537,7 @@
   }
 
   /** Repaints the open screen's subtasks, and nothing else: not the timeline. */
-  function paintScreenSubs() {
+  function paintScreenSubs(news = false) {
     if (!screen) return;
     const el = document.getElementById('dv-subs');
     if (!el) return;
@@ -3195,7 +3561,7 @@
         const back = document.getElementById('dv-back');
         if (back) back.focus({ preventScroll: true });
       }
-      if (before !== undefined && sub) moveSubs(el, before, screen.shown);
+      if (before !== undefined && sub && news && !document.hidden && !reducedMotion()) moveSubs(el, before, screen.shown);
     }
     // The timeline takes a heading only while a section above it needs
     // telling apart from it.
