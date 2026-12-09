@@ -175,9 +175,10 @@ internal fun BoardScreen(
 ) {
     // The board's frames, applied on its own frame clock with each card's
     // motion (BoardMotions): the sessions, their subagent rows, and whether
-    // the frame is news the reader saw arrive.
-    val staleClock = rememberTickingClock(30_000L)
-    val motions = remember(store) { BoardMotions(store.frame.value, staleNow = { staleClock.value }) }
+    // the frame is news the reader saw arrive. It judges a card stale by the
+    // clock the list draws staleness with (StaleClock).
+    val staleClock = remember { StaleClock() }
+    val motions = remember(store) { BoardMotions(store.frame.value, staleNow = staleClock::now) }
     val animatorScale = rememberAnimatorScale()
     val motionContext = LocalContext.current
     LaunchedEffect(motions) {
@@ -667,7 +668,12 @@ internal fun BoardScreen(
                         onRefresh = refresh,
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        val now by staleClock
+                        val clock = rememberTickingClock(30_000L)
+                        DisposableEffect(clock) {
+                            staleClock.source = clock
+                            onDispose { staleClock.source = null }
+                        }
+                        val now by clock
                         val touchMode = LocalInputModeManager.current.inputMode == InputMode.Touch
                         CompositionLocalProvider(LocalBringIntoViewSpec provides underLabel) {
                             LazyColumn(
@@ -1456,6 +1462,19 @@ private fun ExitDemoButton(label: String, onExit: () -> Unit, modifier: Modifier
             color = Theme.accent,
         )
     }
+}
+
+/**
+ * The clock the list draws staleness with, lent to the board's holder so it
+ * judges a card stale by the same clock (BoardMotions' staleNow). It ticks
+ * every 30 s while the list is composed, and only then, as it always has: an
+ * empty board runs no timer. With no list there is no card to judge, and the
+ * device's own clock stands in.
+ */
+private class StaleClock {
+    var source: State<Long>? = null
+
+    fun now(): Long = source?.value ?: System.currentTimeMillis()
 }
 
 /** A clock that ticks on a fixed period so cards can restate "5m ago". */
