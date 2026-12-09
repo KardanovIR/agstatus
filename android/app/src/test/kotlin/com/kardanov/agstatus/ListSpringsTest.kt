@@ -26,8 +26,9 @@ import org.robolectric.util.ReflectionHelpers
  * (BoardMotions.springs): a card news brings slides the cards below it, and
  * a turn of the phone or a change of width, which the activity takes in
  * place, lays the list out again and places every card, whatever the last
- * frame was. A Focus status line that comes or goes is news the reader sees
- * arrive, and slides the cards below it as it always has. A roll in flight
+ * frame was. A Focus status line, or a machine's offline line, that comes or
+ * goes on the stream is news the reader sees arrive, and slides the cards
+ * below it as it always has. A roll in flight
  * lands by its own times through a change of width.
  * The real activity, five cards, the board's clock stepped a frame at a time.
  */
@@ -170,6 +171,35 @@ class ListSpringsTest {
         store.boardResumed = false
         val off = framesOffFinal { store.sendCommand("s1", CommandType.FOCUS) }
         println("MEASURE a Focus press, board not in front: $off of 40 frames off the final layout")
+        assertTrue("$off of 40 frames off the final layout", off <= 1)
+    }
+
+    /** The top card's machine, online, with the cards below it in view. */
+    private fun onlineMachine(): MachinePresence {
+        launch()
+        pressFocus()
+        val machine = board.first { it.id == "s1" }.host!!.machine
+        val online = MachinePresence(id = machine.id, name = machine.name, online = true, since = start)
+        store.presenceForTest(SseEvent.Machines(listOf(online)))
+        rule.waitForIdle()
+        return online
+    }
+
+    @Test
+    fun `a machine that goes away on the stream slides the cards below its offline line`() {
+        val online = onlineMachine()
+        val gone = online.copy(online = false, since = null, lastSeen = start)
+        val off = framesOffFinal { store.presenceForTest(SseEvent.Machine(gone)) }
+        println("MEASURE a machine going offline: $off of 40 frames off the final layout")
+        assertTrue("the cards below slid for $off of 40 frames", off >= 10)
+    }
+
+    @Test
+    fun `presence sent whole after a snapshot is placed`() {
+        val online = onlineMachine()
+        val gone = online.copy(online = false, since = null, lastSeen = start)
+        val off = framesOffFinal { store.presenceForTest(SseEvent.Machines(listOf(gone))) }
+        println("MEASURE presence sent whole: $off of 40 frames off the final layout")
         assertTrue("$off of 40 frames off the final layout", off <= 1)
     }
 

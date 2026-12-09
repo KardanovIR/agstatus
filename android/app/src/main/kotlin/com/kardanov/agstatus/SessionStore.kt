@@ -46,12 +46,14 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
     val subtaskSlots: StateFlow<Map<String, SubtaskLedger>> = _subtaskSlots.asStateFlow()
 
     /**
-     * What the board draws next, with the subagent rows and the Focus
-     * statuses that go with it, and whether every change since the frame
-     * before it is news the reader saw arrive. The board applies it on its
-     * frame clock (ui.BoardMotions).
+     * What the board draws next, with the subagent rows, the Focus statuses
+     * and the machines' presence that go with it, and whether every change
+     * since the frame before it is news the reader saw arrive. The board
+     * applies it on its frame clock (ui.BoardMotions).
      */
-    private val _frame = MutableStateFlow(BoardFrame(emptyList(), emptyMap(), emptyMap(), serial = 0L, quietThrough = 0L))
+    private val _frame = MutableStateFlow(
+        BoardFrame(emptyList(), emptyMap(), emptyMap(), emptyMap(), serial = 0L, quietThrough = 0L),
+    )
     internal val frame: StateFlow<BoardFrame> = _frame.asStateFlow()
 
     private val _usage = MutableStateFlow<List<UsageInfo>>(emptyList())
@@ -300,13 +302,7 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
                             _lastActivityAt.value = System.currentTimeMillis()
                         }
                         is SseEvent.Usage -> _usage.value = event.usage
-                        is SseEvent.Machines ->
-                            _machines.value = event.machines.associateBy { it.id }
-                        is SseEvent.Machine -> {
-                            val incoming = event.machine
-                            _machines.value = _machines.value +
-                                (incoming.id to incoming.mergedOver(_machines.value[incoming.id]))
-                        }
+                        is SseEvent.Machines, is SseEvent.Machine -> showPresence(event)
                         is SseEvent.CommandAck -> handleAck(event.ack)
                     }
                 }
@@ -369,7 +365,7 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
         } catch (_: Exception) {
         }
         try {
-            _machines.value = AgStatusApi.machines(current).associateBy { it.id }
+            showMachines(AgStatusApi.machines(current).associateBy { it.id }, live = false)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Exception) {
@@ -706,12 +702,37 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
         publishFrame(live)
     }
 
+    /**
+     * A presence frame from the stream. One machine coming or going is news,
+     * and the cards below a line that says it is offline slide as they always
+     * have; the list the stream sends whole after each snapshot is drawn.
+     */
+    private fun showPresence(event: SseEvent) {
+        when (event) {
+            is SseEvent.Machines -> showMachines(event.machines.associateBy { it.id }, live = false)
+            is SseEvent.Machine -> {
+                val incoming = event.machine
+                showMachines(
+                    _machines.value + (incoming.id to incoming.mergedOver(_machines.value[incoming.id])),
+                    live = true,
+                )
+            }
+            else -> Unit
+        }
+    }
+
+    /** The machines' presence, shown, and handed to the board with its frame. */
+    private fun showMachines(machines: Map<String, MachinePresence>, live: Boolean) {
+        _machines.value = machines
+        publishFrame(live)
+    }
+
     /** Leaving a board (or demo) forgets its machines and every card's status. */
     private fun clearFocus() {
         focusTimers.values.forEach { it.cancel() }
         focusTimers.clear()
-        showFocus(emptyMap(), live = false)
-        _machines.value = emptyMap()
+        _focus.value = emptyMap()
+        showMachines(emptyMap(), live = false)
     }
 
     // MARK: Demo mode
@@ -730,7 +751,7 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
         clearFocus()
         setSessions(sortedByUpdate(DemoData.aged(DemoData.initialSessions(), agedMinutes)))
         _usage.value = DemoData.usage()
-        _machines.value = DemoData.machines().associateBy { it.id }
+        showMachines(DemoData.machines().associateBy { it.id }, live = false)
         _connection.value = Connection.DEMO
         if (frozen) return
         demoJob = viewModelScope.launch {
@@ -822,7 +843,7 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
 
     /**
      * Hands the board its next frame ([frame]): the sessions, their subagent
-     * rows and the Focus statuses as they stand. A frame that is not [live],
+     * rows, the Focus statuses and the machines' presence as they stand. A frame that is not [live],
      * or comes while the board is not in front, makes every frame up to it
      * drawn, whatever StateFlow folds into one. A write that changes nothing
      * is no frame: a refresh that finds the board as it was must not make the
@@ -833,12 +854,18 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
         val sessions = _sessions.value
         val slots = _subtaskSlots.value
         val focus = _focus.value
-        if (sessions == last.sessions && slots == last.subtaskSlots && focus == last.focus) return
+        val machines = _machines.value
+        if (sessions == last.sessions && slots == last.subtaskSlots && focus == last.focus &&
+            machines == last.machines
+        ) {
+            return
+        }
         val serial = last.serial + 1
         _frame.value = BoardFrame(
             sessions = sessions,
             subtaskSlots = slots,
             focus = focus,
+            machines = machines,
             serial = serial,
             quietThrough = if (live && boardInFront) last.quietThrough else serial,
         )
@@ -869,6 +896,10 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
         if (_connection.value != Connection.DEMO) _connection.value = Connection.LIVE
         setSessions(sessions, live)
     }
+
+    /** Tests only: a presence frame, as the stream hands it over ([showPresence]). */
+    @VisibleForTesting
+    internal fun presenceForTest(event: SseEvent) = showPresence(event)
 
     private fun stopDemoJob() {
         demoJob?.cancel()
@@ -911,8 +942,8 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
 }
 
 /**
- * A frame of the board: [sessions], their [subtaskSlots] and the cards'
- * [focus] statuses, numbered. Every frame up to [quietThrough] was not live:
+ * A frame of the board: [sessions], their [subtaskSlots], the cards' [focus]
+ * statuses and the [machines]' presence, numbered. Every frame up to [quietThrough] was not live:
  * a snapshot, a refresh, a card put back, or anything that came while the
  * board was not in front.
  */
@@ -921,6 +952,7 @@ internal data class BoardFrame(
     val sessions: List<Session>,
     val subtaskSlots: Map<String, SubtaskLedger>,
     val focus: Map<String, FocusStatus>,
+    val machines: Map<String, MachinePresence>,
     val serial: Long,
     val quietThrough: Long,
 ) {
