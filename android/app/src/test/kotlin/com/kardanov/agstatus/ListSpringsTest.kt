@@ -26,7 +26,9 @@ import org.robolectric.util.ReflectionHelpers
  * (BoardMotions.springs): a card news brings slides the cards below it, and
  * a turn of the phone or a change of width, which the activity takes in
  * place, lays the list out again and places every card, whatever the last
- * frame was. A roll in flight lands by its own times through such a change.
+ * frame was. A Focus status line that comes or goes is news the reader sees
+ * arrive, and slides the cards below it as it always has. A roll in flight
+ * lands by its own times through a change of width.
  * The real activity, five cards, the board's clock stepped a frame at a time.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -138,6 +140,36 @@ class ListSpringsTest {
         rule.waitForIdle()
         val off = framesOffFinal { resize("w240dp-h800dp-port-xxhdpi") }
         println("MEASURE 411 to 240dp after a drawn frame: $off of 40 frames off the final layout")
+        assertTrue("$off of 40 frames off the final layout", off <= 1)
+    }
+
+    /**
+     * A Focus press on the top card, which shows "Sending…" under its button:
+     * the card grows a line, and the cards below it move.
+     */
+    private fun pressFocus() {
+        val host = DemoData.initialSessions().first { it.id == "demo-data-pipeline" }.host
+        board = board.map { if (it.id == "s1") it.copy(host = host) else it }
+        store.showForTest(board)
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun `a Focus status line slides the cards below it, as it always has`() {
+        launch()
+        pressFocus()
+        val off = framesOffFinal { store.sendCommand("s1", CommandType.FOCUS) }
+        println("MEASURE a Focus press: $off of 40 frames off the final layout")
+        assertTrue("the cards below slid for $off of 40 frames", off >= 10)
+    }
+
+    @Test
+    fun `a Focus status line that comes while the board is not in front is placed`() {
+        launch()
+        pressFocus()
+        store.boardResumed = false
+        val off = framesOffFinal { store.sendCommand("s1", CommandType.FOCUS) }
+        println("MEASURE a Focus press, board not in front: $off of 40 frames off the final layout")
         assertTrue("$off of 40 frames off the final layout", off <= 1)
     }
 

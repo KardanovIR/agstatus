@@ -200,7 +200,9 @@ internal fun BoardScreen(
     val connection by store.connection.collectAsState()
     val board by store.board.collectAsState()
     val machines by store.machines.collectAsState()
-    val focus by store.focus.collectAsState()
+    // Focus statuses come with the frame, so a status line that comes or goes
+    // takes the list's springs only when it is news (SessionStore.showFocus).
+    val focus = motions.shown.focus
     val subtaskSlots = motions.shown.subtaskSlots
 
     val isDemo = connection == SessionStore.Connection.DEMO

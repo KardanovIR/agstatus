@@ -177,6 +177,27 @@ class BoardFrameTest {
     }
 
     @Test
+    fun `a Focus status is news while the board is in front, and drawn while it is not`() {
+        val store = store()
+        store.startDemo(frozen = true)
+        val focusable = store.sessions.value.first { it.host != null && it.id == "demo-data-pipeline" }
+        val shown = store.frame.value.serial
+        store.sendCommand(focusable.id, CommandType.FOCUS)
+        val pressed = store.frame.value
+        assertEquals("the press is a frame", shown + 1, pressed.serial)
+        assertTrue("with the status in it", pressed.focus[focusable.id] != null)
+        assertTrue("and news", pressed.isNewsSince(shown))
+
+        // The answer lands while another screen is over the board: drawn.
+        store.boardResumed = false
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2_000))
+        val answered = store.frame.value
+        assertTrue("the answer is in a frame", answered.serial > pressed.serial)
+        assertTrue("drawn", answered.quietThrough == answered.serial)
+        assertEquals(store.focus.value, answered.focus)
+    }
+
+    @Test
     fun `a dismissal gathers nothing for the voice and runs no beat`() {
         val store = store()
         store.startDemo(frozen = true)

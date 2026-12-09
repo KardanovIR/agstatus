@@ -46,11 +46,12 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
     val subtaskSlots: StateFlow<Map<String, SubtaskLedger>> = _subtaskSlots.asStateFlow()
 
     /**
-     * What the board draws next, with the subagent rows that go with it, and
-     * whether every change since the frame before it is news the reader saw
-     * arrive. The board applies it on its frame clock (ui.BoardMotions).
+     * What the board draws next, with the subagent rows and the Focus
+     * statuses that go with it, and whether every change since the frame
+     * before it is news the reader saw arrive. The board applies it on its
+     * frame clock (ui.BoardMotions).
      */
-    private val _frame = MutableStateFlow(BoardFrame(emptyList(), emptyMap(), serial = 0L, quietThrough = 0L))
+    private val _frame = MutableStateFlow(BoardFrame(emptyList(), emptyMap(), emptyMap(), serial = 0L, quietThrough = 0L))
     internal val frame: StateFlow<BoardFrame> = _frame.asStateFlow()
 
     private val _usage = MutableStateFlow<List<UsageInfo>>(emptyList())
@@ -274,7 +275,7 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
                             // the server for the ack it may have missed.
                             val present = event.sessions.mapTo(HashSet()) { it.id }
                             for (id in _focus.value.keys.toList()) {
-                                if (id !in present) setFocus(id, null)
+                                if (id !in present) setFocus(id, null, live = false)
                             }
                             if (_focus.value.values.any { it.awaitsAck }) {
                                 launch { resolvePendingCommands(board) }
@@ -578,8 +579,7 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
         val current = _focus.value[sessionId] ?: return
         // A newer tap, or an ack that beat the response, already took over.
         if (current.commandId != commandId || current.done) return
-        _focus.value = _focus.value +
-            (sessionId to current.copy(text = FocusCopy.sent(current.machineName, delivered)))
+        showFocus(_focus.value + (sessionId to current.copy(text = FocusCopy.sent(current.machineName, delivered))))
     }
 
     private fun handleAck(ack: CommandAck) {
@@ -612,7 +612,7 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
         val shown = current.copy(
             phase = phase, text = text, offersResume = offersResume, provisional = provisional,
         )
-        _focus.value = _focus.value + (sessionId to shown)
+        showFocus(_focus.value + (sessionId to shown))
         if (phase == FocusStatus.Phase.OK) {
             focusTimers[sessionId] = viewModelScope.launch {
                 delay(STATUS_CLEAR_MILLIS)
@@ -689,16 +689,28 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun setFocus(sessionId: String, status: FocusStatus?) {
+    private fun setFocus(sessionId: String, status: FocusStatus?, live: Boolean = true) {
         focusTimers.remove(sessionId)?.cancel()
-        _focus.value = if (status == null) _focus.value - sessionId else _focus.value + (sessionId to status)
+        showFocus(if (status == null) _focus.value - sessionId else _focus.value + (sessionId to status), live)
+    }
+
+    /**
+     * Every card's Focus status, shown, and handed to the board with its
+     * frame: a press, its answer and its clearing are news the reader sees
+     * arrive, as a dismissal is, so the cards below a status line that comes
+     * or goes slide as they always have. One that changes while the board is
+     * not in front, or with a snapshot, is drawn with the rest.
+     */
+    private fun showFocus(statuses: Map<String, FocusStatus>, live: Boolean = true) {
+        _focus.value = statuses
+        publishFrame(live)
     }
 
     /** Leaving a board (or demo) forgets its machines and every card's status. */
     private fun clearFocus() {
         focusTimers.values.forEach { it.cancel() }
         focusTimers.clear()
-        _focus.value = emptyMap()
+        showFocus(emptyMap(), live = false)
         _machines.value = emptyMap()
     }
 
@@ -788,20 +800,7 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
     private fun setSessions(sessions: List<Session>, live: Boolean = false) {
         _sessions.value = sessions
         _subtaskSlots.value = SubtaskSlots.resolve(_subtaskSlots.value, sessions)
-        // A frame that is not live, or comes while the board is not in front,
-        // makes every frame up to it drawn, whatever StateFlow folds into one.
-        // A write that changes nothing is no frame: a refresh that finds the
-        // board as it was must not make the next stream frame a drawn one.
-        val last = _frame.value
-        if (sessions != last.sessions || _subtaskSlots.value != last.subtaskSlots) {
-            val serial = last.serial + 1
-            _frame.value = BoardFrame(
-                sessions = sessions,
-                subtaskSlots = _subtaskSlots.value,
-                serial = serial,
-                quietThrough = if (live && boardInFront) last.quietThrough else serial,
-            )
-        }
+        publishFrame(live)
         if (_brought.value != null && sessions.none { it.isBlocked }) _brought.value = null
         val now = clock()
         barBeat.note(sessions, now)
@@ -819,6 +818,30 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
                 sentence?.let { _spoken.tryEmit(it) }
             }
         }
+    }
+
+    /**
+     * Hands the board its next frame ([frame]): the sessions, their subagent
+     * rows and the Focus statuses as they stand. A frame that is not [live],
+     * or comes while the board is not in front, makes every frame up to it
+     * drawn, whatever StateFlow folds into one. A write that changes nothing
+     * is no frame: a refresh that finds the board as it was must not make the
+     * next stream frame a drawn one.
+     */
+    private fun publishFrame(live: Boolean) {
+        val last = _frame.value
+        val sessions = _sessions.value
+        val slots = _subtaskSlots.value
+        val focus = _focus.value
+        if (sessions == last.sessions && slots == last.subtaskSlots && focus == last.focus) return
+        val serial = last.serial + 1
+        _frame.value = BoardFrame(
+            sessions = sessions,
+            subtaskSlots = slots,
+            focus = focus,
+            serial = serial,
+            quietThrough = if (live && boardInFront) last.quietThrough else serial,
+        )
     }
 
     /**
@@ -888,14 +911,16 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
 }
 
 /**
- * A frame of the board: [sessions] and their [subtaskSlots], numbered. Every
- * frame up to [quietThrough] was not live: a snapshot, a refresh, a card put
- * back, or anything that came while the board was not in front.
+ * A frame of the board: [sessions], their [subtaskSlots] and the cards'
+ * [focus] statuses, numbered. Every frame up to [quietThrough] was not live:
+ * a snapshot, a refresh, a card put back, or anything that came while the
+ * board was not in front.
  */
 @androidx.compose.runtime.Immutable
 internal data class BoardFrame(
     val sessions: List<Session>,
     val subtaskSlots: Map<String, SubtaskLedger>,
+    val focus: Map<String, FocusStatus>,
     val serial: Long,
     val quietThrough: Long,
 ) {
