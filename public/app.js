@@ -1518,6 +1518,19 @@
     }
   }
 
+  /**
+   * A card's rise in is over: ended, or cancelled (the card hidden mid-flight,
+   * the sheet swapped), which never ends. One listener for every card, which
+   * finds its card on the event. A listener made in drawGrid closed over that
+   * render's scope, which holds what the render painted, changed or moved and
+   * the last node it placed, so every card the render painted stayed in
+   * memory for as long as any card born in it lived, dismissed or removed
+   * ones included.
+   */
+  function settleCard(e) {
+    if (e.animationName === 'card-in') e.currentTarget.classList.remove('entering');
+  }
+
   function drawGrid() {
     const list = arrange();
     renderStats(list);
@@ -1541,13 +1554,10 @@
         // and play on the way back.
         el.className = moves() ? 'card entering' : 'card';
         el.dataset.id = s.id;
-        // Both events, not just animationend: an animation that is cancelled —
-        // the card hidden mid-flight, the sheet swapped — never ends.
-        const settle = (e) => {
-          if (e.animationName === 'card-in') el.classList.remove('entering');
-        };
-        el.addEventListener('animationend', settle);
-        el.addEventListener('animationcancel', settle);
+        // Both events, not just animationend: an animation that is cancelled
+        // never ends.
+        el.addEventListener('animationend', settleCard);
+        el.addEventListener('animationcancel', settleCard);
         rec = { el, inner: '' };
         cards.set(s.id, rec);
       }

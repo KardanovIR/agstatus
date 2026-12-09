@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import v8 from 'v8';
+import vm from 'vm';
 import request from 'supertest';
 import { configFromEnv } from '../src/config';
 import { makeApp } from './helpers';
-import { loadBoard, session, online, HISTORY, motionRig, type Board } from './board-harness';
+import { loadBoard, session, online, HISTORY, motionRig, tabShows, type Board } from './board-harness';
 
 describe('configFromEnv hardening', () => {
   it('TRUST_PROXY only enables on "1" or "true"', () => {
@@ -99,6 +101,9 @@ const resumeShown = (root: Element) => {
   const btn = root.querySelector('[data-type="resume"]');
   return Boolean(btn) && !btn!.hasAttribute('hidden');
 };
+
+/** jsdom's selector engine, on its document's inside: `configure({}, true)` empties its caches. */
+type Selectors = { configure(option: object, clear: boolean): unknown };
 
 describe('board script: focus lifecycle', () => {
   afterEach(() => {
@@ -254,6 +259,83 @@ describe('board script: focus lifecycle', () => {
     expect(r.ease(card)).toHaveLength(1);
     expect(r.marks().map((a) => a.frames.map((f) => f.opacity))).toEqual([[0, 0, 1, 0]]);
     expect(card.style.getPropertyValue('--mark-ink')).toBe('var(--st-done)');
+  });
+
+  // A card that arrives as news rises in, and its `entering` goes when that
+  // animation ends, or is cancelled (the card hidden mid-flight, the sheet
+  // swapped), which never ends. jsdom runs no animations, so the events are
+  // delivered by hand; what is under test is the handler.
+  it('ends a card\'s rise in when its animation ends or is cancelled, and for nothing else', async () => {
+    vi.useFakeTimers();
+    const b = await loadBoard();
+    tabShows(b);
+    b.emit('machines', online());
+    b.emit('snapshot', [session()]);
+    b.emit('session', session({ id: 's2', name: 'Arrives' }));
+    b.emit('session', session({ id: 's3', name: 'Arrives too' }));
+    const card = (id: string) => b.$(`.card[data-id="${id}"]`) as HTMLElement;
+    const deliver = (el: Element, type: string, name: string) => {
+      const e = el.ownerDocument.createEvent('Event');
+      e.initEvent(type, true, true);
+      (e as unknown as { animationName: string }).animationName = name;
+      el.dispatchEvent(e);
+    };
+    expect(card('s2').className).toContain('entering');
+    expect(card('s3').className).toContain('entering');
+    // A row's animation inside the card bubbles to it, and is not the card's.
+    deliver(card('s2').querySelector('.card-state-row')!, 'animationend', 'row-in');
+    expect(card('s2').className).toContain('entering');
+    deliver(card('s2'), 'animationend', 'card-in');
+    expect(card('s2').className).not.toContain('entering');
+    expect(card('s3').className).toContain('entering');
+    deliver(card('s3'), 'animationcancel', 'card-in');
+    expect(card('s3').className).not.toContain('entering');
+  });
+
+  // A card that leaves the board, dismissed or removed by the server, is let
+  // go. Each card's rise-in listener was made inside the render that drew the
+  // card, and held that render's scope, which holds every card the render
+  // painted, changed or moved, and the last node it placed: so a card a first
+  // paint drew stayed in memory, its nodes and its listeners, for as long as
+  // any card drawn with it lived, on a board that stays open all day.
+  it('lets a card that leaves the board go, while the cards drawn with it stay', async () => {
+    vi.useFakeTimers();
+    const b = await loadBoard();
+    b.emit('machines', online());
+    b.emit('snapshot', [session(), session({ id: 's2', name: 'Two' }), session({ id: 's3', name: 'Three' })]);
+    // The first card in the grid stays; the one after it is dismissed, and the
+    // last, the render's last node placed, is removed by the server. Each is
+    // watched from a function of its own, so no register of this one holds it.
+    const drawn = (): string[] => b.$$('.card').map((el) => (el as HTMLElement).dataset.id!);
+    const [stays, dismissed, removed] = drawn();
+    const freed: string[] = [];
+    const registry = new FinalizationRegistry((id: string) => { freed.push(id); });
+    const watch = (ids: string[]) => {
+      for (const id of ids) registry.register(b.$(`.card[data-id="${id}"]`)!, id);
+    };
+    watch([dismissed, removed]);
+    b.tap(dismissed, 'dismiss');
+    await b.settle();
+    b.emit('remove', { id: removed });
+    expect(drawn()).toEqual([stays]);
+
+    // jsdom's selector engine keeps the last result and the last context of
+    // every selector it has run, which a browser does not: emptied, so that
+    // what is left is what the board keeps. Then full collections, a turn of
+    // the event loop apart, in which the registry reports what went.
+    vi.useRealTimers();
+    const doc = b.win.document as unknown as Record<symbol, Record<string, Selectors | undefined>>;
+    const impl = doc[Object.getOwnPropertySymbols(doc).find((s) => s.description === 'impl')!];
+    expect(impl._nwsapi).toBeDefined();
+    for (const engine of [impl._nwsapi, impl._nwsapiDontThrow]) engine?.configure({}, true);
+    v8.setFlagsFromString('--expose-gc');
+    const gc = vm.runInNewContext('gc') as () => void;
+    for (let k = 0; k < 5 && freed.length < 2; k += 1) {
+      gc();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(freed.sort()).toEqual([dismissed, removed].sort());
+    expect(drawn()).toEqual([stays]);
   });
 
   // Four states that need nothing from you are quiet outlines and `blocked` is
