@@ -261,7 +261,7 @@ internal data class CardMotion(
         if (c.was == c.now) return next
         val plan = mark
         val due = plan != null && c.t < markAt + plan.length
-        val showing = if (due) plan!!.opacityAt(c.t - markAt) else 0f
+        val showing = if (due) plan.opacityAt(c.t - markAt) else 0f
         if (c.kind == ChangeKind.DRAWN || c.now == DisplayStatus.BLOCKED) {
             if (!due) return next.copy(mark = null)
             return if (showing > 0.001f) {
@@ -275,7 +275,7 @@ internal data class CardMotion(
         val glint = !turn && (showing >= ReadingTimes.MARK_GONE || (rose != null && c.t - rose < apart))
         if (glint && !due) return next.copy(mark = null)
         val inkStart = if (glint && at != null) at else c.t
-        val seen = due && (showing > 0.001f || plan!!.opacityAt(inkStart - markAt) > 0.001f)
+        val seen = due && (showing > 0.001f || plan.opacityAt(inkStart - markAt) > 0.001f)
         val from = if (c.kind == ChangeKind.ROLLED && seen) inkAt(c.t) else null
         next = next.copy(ink = c.ink, inkFrom = from, inkAt = inkStart, inkMs = roll)
         if (glint) return next
