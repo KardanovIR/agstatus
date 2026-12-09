@@ -86,7 +86,7 @@ import com.kardanov.agstatus.TimeFormat
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SessionCard(
+internal fun SessionCard(
     session: Session,
     nowMillis: Long,
     modifier: Modifier = Modifier,
@@ -95,6 +95,7 @@ fun SessionCard(
     subtaskLedger: SubtaskLedger? = null,
     onCommand: (CommandType) -> Unit = {},
     onOpenHistory: (subtaskId: String?) -> Unit = {},
+    motion: CardMotionState? = null,
 ) {
     // Everything that shows the state reads the display status, which is the
     // wire status except for WORKING: the turn is over, subagents still work.
@@ -138,12 +139,11 @@ fun SessionCard(
             //
             // Except on a stale card, drawn on the plain card and its plain
             // edge: the board can no longer vouch for the state a tint claims.
-            .background(Theme.cardSurface(display, stale))
-            .border(1.dp, Theme.cardEdge(display, stale), shape)
+            .cardColours(Theme.cardSurface(display, stale), Theme.cardEdge(display, stale), motion)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        CardHeader(session = session, stale = stale, nowMillis = nowMillis)
+        CardHeader(session = session, stale = stale, nowMillis = nowMillis, motion = motion)
 
         if (session.message.isNotEmpty()) {
             Text(
@@ -202,7 +202,7 @@ fun SessionCard(
  * not read.
  */
 @Composable
-private fun CardHeader(session: Session, stale: Boolean, nowMillis: Long) {
+private fun CardHeader(session: Session, stale: Boolean, nowMillis: Long, motion: CardMotionState?) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         if (with(LocalDensity.current) { cardStacks(maxWidth) }) {
             Layout(
@@ -214,7 +214,7 @@ private fun CardHeader(session: Session, stale: Boolean, nowMillis: Long) {
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    StatusMark(session = session, stale = stale, nowMillis = nowMillis)
+                    StatusMark(session = session, stale = stale, nowMillis = nowMillis, motion = motion, alignEnd = false)
                 },
                 // Drawn under the state, heard before it, as when they share
                 // a line. TalkBack takes a card's parts in the order they
@@ -250,7 +250,7 @@ private fun CardHeader(session: Session, stale: Boolean, nowMillis: Long) {
                         .clearAndSetSemantics { contentDescription = ProjectSections.cardLead(session) },
                 )
                 Spacer(Modifier.width(8.dp))
-                StatusMark(session = session, stale = stale, nowMillis = nowMillis)
+                StatusMark(session = session, stale = stale, nowMillis = nowMillis, motion = motion)
             }
         }
     }
@@ -293,12 +293,25 @@ private fun breakAfterHyphens(name: String): String = name.replace("-", "-\u200B
  * The history screen draws this too, so the screen a card opens shows its "?".
  */
 @Composable
-internal fun StatusMark(session: Session, stale: Boolean, nowMillis: Long) {
+internal fun StatusMark(
+    session: Session,
+    stale: Boolean,
+    nowMillis: Long,
+    motion: CardMotionState? = null,
+    alignEnd: Boolean = true,
+) {
     // The display status: WORKING once the turn is over and subagents still work.
     val status = session.displayStatus
     val color = Theme.colorFor(status)
     val said = spokenStatus(session, stale, nowMillis)
     val glyph = textDp(14.sp)
+    // While a roll is in flight: the readings it still shows above this one.
+    // A stale reading never rolls.
+    val strip = if (motion == null || stale) emptyList() else motion.strip
+    if (strip.isNotEmpty()) {
+        ReadingWindow(readings = strip + status, state = motion!!, alignEnd = alignEnd, said = said, glyph = glyph)
+        return
+    }
     Row(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,

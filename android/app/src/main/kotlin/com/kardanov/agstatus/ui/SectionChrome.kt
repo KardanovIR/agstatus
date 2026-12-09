@@ -406,6 +406,8 @@ internal fun NeedsYouBar(
     reading: BarReading?,
     reduceMotion: Boolean,
     beats: Flow<Unit>,
+    // Whether the frame that brings or takes the bar is news: a snapshot places it.
+    moves: Boolean = true,
     onPress: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -415,12 +417,12 @@ internal fun NeedsYouBar(
     val interactions = remember { MutableInteractionSource() }
     AnimatedVisibility(
         visible = reading != null,
-        enter = if (reduceMotion) {
+        enter = if (reduceMotion || !moves) {
             EnterTransition.None
         } else {
             expandVertically(tween(BAR_MOVE_MILLIS, easing = BarEase), expandFrom = Alignment.Top)
         },
-        exit = if (reduceMotion) {
+        exit = if (reduceMotion || !moves) {
             ExitTransition.None
         } else {
             shrinkVertically(tween(BAR_MOVE_MILLIS, easing = BarEase), shrinkTowards = Alignment.Top)

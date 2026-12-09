@@ -1,6 +1,11 @@
 package com.kardanov.agstatus
 
+import android.app.UiModeManager
 import android.content.Context
+import android.database.ContentObserver
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material.icons.Icons
@@ -14,6 +19,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -557,6 +565,37 @@ fun rememberReduceMotion(): Boolean {
  */
 fun animationsOff(context: Context): Boolean =
     Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+
+/** The animator duration scale, as the setting is now. */
+fun animatorScale(context: Context): Float =
+    Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+
+/**
+ * The animator duration scale, followed while the screen shows: a change of
+ * the setting while the app runs is seen at once. A card's motion runs on
+ * the frame clock, which the scale does not slow, so it reads the scale here.
+ */
+@Composable
+fun rememberAnimatorScale(): MutableFloatState {
+    val context = LocalContext.current
+    val scale = remember(context) { mutableFloatStateOf(animatorScale(context)) }
+    DisposableEffect(context) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                scale.floatValue = animatorScale(context)
+            }
+        }
+        val resolver = context.contentResolver
+        resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, observer)
+        onDispose { resolver.unregisterContentObserver(observer) }
+    }
+    return scale
+}
+
+/** Whether the reader asked for more contrast (Android 14's contrast, medium or high). */
+fun contrastMore(context: Context): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+        runCatching { context.getSystemService(UiModeManager::class.java)?.contrast ?: 0f }.getOrDefault(0f) >= 0.5f
 
 @Composable
 fun AgStatusTheme(
