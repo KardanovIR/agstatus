@@ -979,9 +979,10 @@ private fun ReadInTurn(turn: Float, content: @Composable () -> Unit) {
  * A card's or a label's motion in the list: 1.6.5's springs, or none at all
  * where [moves] is false — animations off, or the one move between sections,
  * which is drawn. [fadesOut] false lets an item go at once. Each spring runs
- * only for a frame that is news the reader saw arrive ([live]); any other
- * frame places the item at once. Decided as the spring starts, so a frame's
- * being news or not recomposes and measures nothing.
+ * only in the layout pass of a frame that is news the reader saw arrive
+ * ([BoardMotions.springs]); any other pass places the item at once, a turn of
+ * the phone or a change of width included. Decided as the spring starts, so
+ * a frame's being news or not recomposes and measures nothing.
  */
 private fun Modifier.listMotion(item: LazyItemScope, moves: Boolean, live: BoardMotions, fadesOut: Boolean = true): Modifier {
     val modifier = this
@@ -1497,7 +1498,7 @@ private fun rememberTickingClock(periodMillis: Long): State<Long> {
     return clock
 }
 
-/** [spec] for a frame that is news the reader saw arrive; any other frame's item is placed at once. */
+/** [spec] in the layout pass of a frame that is news the reader saw arrive; in any other pass the item is placed at once. */
 private data class WhenLive<T>(
     private val spec: androidx.compose.animation.core.FiniteAnimationSpec<T>,
     private val motions: BoardMotions,
@@ -1505,7 +1506,7 @@ private data class WhenLive<T>(
     override fun <V : androidx.compose.animation.core.AnimationVector> vectorize(
         converter: androidx.compose.animation.core.TwoWayConverter<T, V>,
     ): androidx.compose.animation.core.VectorizedFiniteAnimationSpec<V> =
-        if (androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation { motions.live }) {
+        if (motions.springs) {
             spec.vectorize(converter)
         } else {
             androidx.compose.animation.core.snap<T>().vectorize(converter)

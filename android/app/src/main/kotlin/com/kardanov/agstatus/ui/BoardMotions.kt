@@ -93,8 +93,20 @@ internal class BoardMotions(
     var shown: BoardFrame by mutableStateOf(first)
         private set
 
-    /** Whether the frame shown is news the reader saw arrive: lists slide and the bar moves only then. */
+    /** Whether the frame shown is news the reader saw arrive: the bar moves only then. */
     var live: Boolean by mutableStateOf(false)
+        private set
+
+    /**
+     * Whether this layout pass's placements are news. It is true from the tick
+     * that applies a live frame until the next tick, so only that frame's
+     * arrivals, removals and moves take the springs. A turn, a resize or
+     * anything else that lays the list out again is placed. WhenLive reads it
+     * as a spring starts, which is in a coroutine the measure pass launches,
+     * before the next frame's tick. It is a plain field, so nothing composes
+     * from it.
+     */
+    var springs = false
         private set
 
     private val clock = mutableLongStateOf(0L)
@@ -140,7 +152,9 @@ internal class BoardMotions(
             }
         }
         while (true) {
-            if (incoming == null) {
+            // Never waits while the springs are on, so the next frame's tick
+            // turns them off.
+            if (incoming == null && !springs) {
                 when {
                     busy.isEmpty() -> wake.receive()
                     // Only marks holding still, for long (animations off holds one 1.6 or
@@ -153,6 +167,7 @@ internal class BoardMotions(
     }
 
     private fun tick(t: Long, sense: MotionSense) {
+        springs = false
         ticks++
         if (sense.scale != scale) {
             // Animations turned off or on: whatever moves ends where it was going.
@@ -229,6 +244,7 @@ internal class BoardMotions(
         }
         shown = frame
         this.live = live
+        springs = live
     }
 
     private fun stopAll() {
