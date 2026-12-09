@@ -78,7 +78,17 @@ internal class CardMotionState(val clock: LongState, internal var heard: Session
  * nothing does; at rest the loop waits and asks for no frame.
  */
 @Stable
-internal class BoardMotions(first: BoardFrame, private val staleNow: () -> Long) {
+internal class BoardMotions(
+    first: BoardFrame,
+    private val staleNow: () -> Long,
+    /**
+     * The keys of the items in the list's last layout. A change on a card
+     * outside it was not seen to arrive, so it is drawn: scrolled into view,
+     * the card is at rest in its new state, as the iPhone's list has it. A
+     * card composed only ahead of a scroll is outside it too.
+     */
+    private val inView: () -> Set<Any>,
+) {
     /** The frame the board draws. */
     var shown: BoardFrame by mutableStateOf(first)
         private set
@@ -168,6 +178,8 @@ internal class BoardMotions(first: BoardFrame, private val staleNow: () -> Long)
         val live = frame.isNewsSince(shown.serial)
         val now = staleNow()
         val more by lazy(LazyThreadSafetyMode.NONE) { sense.contrastMore() }
+        // Read once a frame, and only for a frame that changes a card's state.
+        val seen by lazy(LazyThreadSafetyMode.NONE) { inView() }
         val present = HashSet<String>(frame.sessions.size)
         for (session in frame.sessions) {
             present += session.id
@@ -190,7 +202,7 @@ internal class BoardMotions(first: BoardFrame, private val staleNow: () -> Long)
                 card.motion.after(
                     Change(
                         kind = when {
-                            !live -> ChangeKind.DRAWN
+                            !live || session.id !in seen -> ChangeKind.DRAWN
                             sense.scale == 0f -> ChangeKind.MARKED
                             else -> ChangeKind.ROLLED
                         },

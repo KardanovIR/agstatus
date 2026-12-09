@@ -176,9 +176,17 @@ internal fun BoardScreen(
     // The board's frames, applied on its own frame clock with each card's
     // motion (BoardMotions): the sessions, their subagent rows, and whether
     // the frame is news the reader saw arrive. It judges a card stale by the
-    // clock the list draws staleness with (StaleClock).
+    // clock the list draws staleness with (StaleClock), and a card the list's
+    // last layout did not show as out of view: its change was not seen.
     val staleClock = remember { StaleClock() }
-    val motions = remember(store) { BoardMotions(store.frame.value, staleNow = staleClock::now) }
+    val listState = rememberLazyListState()
+    val motions = remember(store) {
+        BoardMotions(
+            store.frame.value,
+            staleNow = staleClock::now,
+            inView = { listState.layoutInfo.visibleItemsInfo.mapTo(HashSet()) { it.key } },
+        )
+    }
     val animatorScale = rememberAnimatorScale()
     val motionContext = LocalContext.current
     LaunchedEffect(motions) {
@@ -223,7 +231,6 @@ internal fun BoardScreen(
 
     // Built on every frame from the flat list, never stored.
     val sections = remember(sessions) { ProjectSections.of(sessions) }
-    val listState = rememberLazyListState()
 
     // The one move between sections, out of No project as a session's first
     // real folder arrives, is drawn, not animated: a card gliding the length
