@@ -1,0 +1,114 @@
+[0,0,1233,2742]
+  [0,0,1233,2742] IsContainer=true Shape=RectangleShape
+    [0,0,1233,2742]
+      [0,0,1233,2742] IsContainer=true Shape=RectangleShape
+        [0,192,1233,2742] IsTraversalGroup=true
+          [0,192,1233,891] IsTraversalGroup=true TraversalIndex=0.0
+            [48,222,601,885] merges Focused=true OnClick=action(Show Claude usage detail) RequestFocus=action(null) Shape=RoundedCornerShape(topStart = CornerSize(size = 14.0.dp), topEnd = CornerSize(size = 14.0.dp), bottomEnd = CornerSize(size = 14.0.dp), bottomStart = CornerSize(size = 14.0.dp))
+              [90,258,185,294] clears ContentDescription=[Claude, 5 sessions]
+                [144,258,151,293] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[CLAUDE]
+                [175,258,185,293] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[5 sessions]
+                [0,0,0,0] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[CLAUDE]
+              [90,324,559,479] clears ContentDescription=[Claude Current session: 34% used, resets in 2h 17m]
+                [90,324,559,359] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[CURRENT SESSION]
+                [90,392,93,427] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[34%]
+                [93,374,113,446] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[ · resets in 2h 17m]
+              [90,509,559,664] clears ContentDescription=[Claude Weekly (all models): 62% used, resets in 2d 5h]
+                [90,509,559,544] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[WEEKLY (ALL MODELS)]
+                [90,577,93,612] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[62%]
+                [93,559,112,631] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[ · resets in 2d 5h]
+              [90,694,559,849] clears ContentDescription=[Claude Weekly (Fable): 41% used, resets in 2d 5h]
+                [90,694,559,729] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[WEEKLY (FABLE)]
+                [90,762,93,797] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[41%]
+                [93,744,112,816] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[ · resets in 2d 5h]
+            [631,222,1185,885] merges Focused=false OnClick=action(Show Codex usage detail) RequestFocus=action(null) Shape=RoundedCornerShape(topStart = CornerSize(size = 14.0.dp), topEnd = CornerSize(size = 14.0.dp), bottomEnd = CornerSize(size = 14.0.dp), bottomStart = CornerSize(size = 14.0.dp))
+              [673,258,767,294] clears ContentDescription=[Codex, 4 sessions]
+                [727,258,733,293] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[CODEX]
+                [757,258,767,293] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[4 sessions]
+                [0,0,0,0] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[CODEX]
+              [673,324,1143,479] clears ContentDescription=[Codex Weekly (all models): 47% used, resets in 4d 2h]
+                [673,324,1143,359] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[WEEKLY (ALL MODELS)]
+                [673,392,676,427] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[47%]
+                [676,374,695,446] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[ · resets in 4d 2h]
+              [673,509,1143,664] clears ContentDescription=[Codex Session (GPT-6-Astra): 22% used, resets in 1h 36m]
+                [673,509,1143,544] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[SESSION (GPT-6-ASTRA)]
+                [673,577,676,612] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[22%]
+                [676,559,696,631] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[ · resets in 1h 36m]
+              [673,694,1143,849] clears ContentDescription=[Codex Weekly (GPT-6-Astra): 38% used, resets in 4d 2h]
+                [673,694,1143,729] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[WEEKLY (GPT-6-ASTRA)]
+                [673,762,676,797] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[38%]
+                [676,744,695,816] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[ · resets in 4d 2h]
+          [0,2565,1233,2742] IsTraversalGroup=true TraversalIndex=1.0
+            [0,2565,1233,2742]
+              [0,2565,1233,2742] merges ContentDescription=[2 blocked: Fix the login redirect, in acme-api, Show] Focused=false OnClick=action(show that session) RequestFocus=action(null) Role=Button Shape=RectangleShape
+                [48,2592,1185,2718] clears
+                  [108,2592,118,2652] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[2 BLOCKED]
+                  [0,0,0,0] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[2]
+                  [1180,2592,1185,2652] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[Show]
+                  [48,2658,71,2718] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[Fix the login redirect]
+                  [71,2658,86,2718] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[ · in acme-api]
+                  [0,0,0,0] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[Fix the login redirect]
+          [0,891,1233,2565] IsTraversalGroup=true TraversalIndex=2.0
+            [0,891,1233,2565] CollectionInfo=CollectionInfo(rowCount=14, columnCount=1) GetScrollViewportLength=action(null) IndexForKey=fn IsTraversalGroup=true ScrollBy=action(null) ScrollByOffset=fn ScrollToIndex=action(null) Shape=androidx.compose.foundation.VerticalScrollableClipShape@ VerticalScrollAxisRange=ScrollAxisRange(value=0.0, maxValue=100.0, reverseScrolling=false)
+              [108,999,1125,1317] Shape=RoundedCornerShape(topStart = CornerSize(size = 16.0.dp), topEnd = CornerSize(size = 16.0.dp), bottomEnd = CornerSize(size = 16.0.dp), bottomStart = CornerSize(size = 16.0.dp))
+                [1118,1141,1125,1176] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[Dismiss]
+              [48,999,1185,1317] merges Focused=false OnClick=action(null) RequestFocus=action(null) Shape=RoundedCornerShape(topStart = CornerSize(size = 16.0.dp), topEnd = CornerSize(size = 16.0.dp), bottomEnd = CornerSize(size = 16.0.dp), bottomStart = CornerSize(size = 16.0.dp))
+                [90,1045,1057,1080] clears ContentDescription=[Claude, Add rate limiting to /login]
+                [1081,1041,1143,1083] clears ContentDescription=[Testing]
+                  [1135,1045,1143,1080] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[TESTING]
+                [90,1107,123,1179] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[npm test — 42 passing, 1 pending]
+                [147,1203,154,1275] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[in web]
+                [172,1203,174,1275] clears
+                [192,1203,201,1275] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[just now]
+              [108,1353,1125,1935] Shape=RoundedCornerShape(topStart = CornerSize(size = 16.0.dp), topEnd = CornerSize(size = 16.0.dp), bottomEnd = CornerSize(size = 16.0.dp), bottomStart = CornerSize(size = 16.0.dp))
+                [1118,1627,1125,1662] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[Dismiss]
+              [48,1353,1185,1935] merges Focused=false OnClick=action(null) RequestFocus=action(null) Shape=RoundedCornerShape(topStart = CornerSize(size = 16.0.dp), topEnd = CornerSize(size = 16.0.dp), bottomEnd = CornerSize(size = 16.0.dp), bottomStart = CornerSize(size = 16.0.dp))
+                [90,1399,1058,1434] clears ContentDescription=[Claude, api-server]
+                [1082,1395,1143,1437] clears ContentDescription=[Coding]
+                  [1136,1399,1143,1434] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[CODING]
+                [90,1461,116,1533] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[Editing src/auth/token.ts]
+                [147,1557,156,1629] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[Mac mini]
+                [174,1557,176,1629] clears
+                [194,1557,203,1629] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[just now]
+                [90,1665,264,1797] merges ContentDescription=[Bring to front on Mac mini] Disabled=kotlin.Unit OnClick=action(null) Role=Button Shape=RoundedCornerShape(topStart = CornerSize(size = 10.0.dp), topEnd = CornerSize(size = 10.0.dp), bottomEnd = CornerSize(size = 10.0.dp), bottomStart = CornerSize(size = 10.0.dp)) StateDescription=Mac mini is offline (5m ago)
+                  [208,1714,213,1749] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[Focus]
+                [90,1821,119,1893] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[Mac mini is offline (5m ago)]
+              [108,1971,1125,2463] Shape=RoundedCornerShape(topStart = CornerSize(size = 16.0.dp), topEnd = CornerSize(size = 16.0.dp), bottomEnd = CornerSize(size = 16.0.dp), bottomStart = CornerSize(size = 16.0.dp))
+                [1118,2200,1125,2235] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[Dismiss]
+              [48,1971,1185,2463] merges Focused=false OnClick=action(null) RequestFocus=action(null) Shape=RoundedCornerShape(topStart = CornerSize(size = 16.0.dp), topEnd = CornerSize(size = 16.0.dp), bottomEnd = CornerSize(size = 16.0.dp), bottomStart = CornerSize(size = 16.0.dp))
+                [90,2017,1057,2052] clears ContentDescription=[Claude, Fix the login redirect]
+                [1081,2013,1143,2055] clears ContentDescription=[Blocked]
+                  [1135,2017,1143,2052] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[BLOCKED]
+                [90,2079,127,2151] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[Approve: git push --force-with-lease]
+                [147,2175,155,2247] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[MacBook]
+                [173,2175,175,2247] clears
+                [193,2175,200,2247] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[2m ago]
+                [90,2283,264,2415] merges ContentDescription=[Bring to front on MacBook] Focused=false OnClick=action(null) RequestFocus=action(null) Role=Button Shape=RoundedCornerShape(topStart = CornerSize(size = 10.0.dp), topEnd = CornerSize(size = 10.0.dp), bottomEnd = CornerSize(size = 10.0.dp), bottomStart = CornerSize(size = 10.0.dp))
+                  [208,2332,213,2367] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[Focus]
+              [108,2499,1125,2565] Shape=RoundedCornerShape(topStart = CornerSize(size = 16.0.dp), topEnd = CornerSize(size = 16.0.dp), bottomEnd = CornerSize(size = 16.0.dp), bottomStart = CornerSize(size = 16.0.dp))
+                [0,0,0,0] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[Dismiss]
+              [48,2499,1185,2565] merges Focused=false OnClick=action(null) RequestFocus=action(null) Shape=RoundedCornerShape(topStart = CornerSize(size = 16.0.dp), topEnd = CornerSize(size = 16.0.dp), bottomEnd = CornerSize(size = 16.0.dp), bottomStart = CornerSize(size = 16.0.dp))
+                [90,2545,1060,2565] clears ContentDescription=[Codex, acme-api]
+                [1084,2541,1143,2565] clears ContentDescription=[Done]
+                  [1138,2545,1143,2565] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[DONE]
+                [0,0,0,0] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[Turn finished]
+                [0,0,0,0] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[41m ago]
+              [54,915,1179,975] clears ContentDescription=[acme-api, 4 sessions] Heading=kotlin.Unit Shape=RectangleShape
+                [54,915,63,975] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[acme-api]
+                [87,915,98,975] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[4 sessions]
+                [0,0,0,0] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[acme-api]
+            [557,771,677,891] Shape=RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))
+              [593,807,641,855]
+                [593,807,641,855] clears
+        [0,0,1233,192] IsTraversalGroup=true
+          [0,0,1233,192] Shape=RectangleShape
+            [84,78,89,113] ClearTextSubstitution=action(null) ContentDescription=[Demo mode] GetTextLayoutResult=action(null) SetTextSubstitution=action(null) Shape=RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%)) ShowTextSubstitution=action(null) Text=[DEMO]
+            [613,78,621,113]
+              [613,78,621,113] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[AgStatus]
+            [903,36,1077,156] merges Focused=false OnClick=action(null) RequestFocus=action(null) Role=Button Shape=RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))
+              [986,79,995,114] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[Exit demo]
+            [903,24,1077,144] merges ContentDescription=[Exit demo] Focused=false OnClick=action(null) RequestFocus=action(null) Role=Button Shape=RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))
+              [903,24,907,59] ClearTextSubstitution=action(null) GetTextLayoutResult=action(null) SetTextSubstitution=action(null) ShowTextSubstitution=action(null) Text=[Exit]
+            [1089,36,1209,156] merges Focused=false OnClick=action(null) RequestFocus=action(null) Role=Button Shape=RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))
+              [1113,60,1185,132] ContentDescription=[Settings] Role=Image
+    [0,2739,3,2742] LiveRegion=Polite
