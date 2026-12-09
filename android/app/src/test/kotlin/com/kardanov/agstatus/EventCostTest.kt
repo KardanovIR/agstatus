@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import com.kardanov.agstatus.ui.BoardMotions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -213,6 +214,94 @@ class EventCostTest {
         // Nothing on the board runs, not even a lambda inside the bar: only
         // the voice's line, above the board, which says the block.
         assertEquals(mapOf("ui.SpokenLine" to 1), HashMap(runs))
+    }
+
+    /** The same as [count], for a frame that is not news: a refresh, or one that came while the board was not in front. */
+    private fun countDrawn(change: (List<Session>) -> List<Session>): Map<String, Int> {
+        board = change(board)
+        runs.clear()
+        Composer.setTracer(tracer)
+        try {
+            store.showForTest(board, live = false)
+            rule.waitForIdle()
+        } finally {
+            Composer.setTracer(idle)
+        }
+        return HashMap(runs)
+    }
+
+    /** [frames] frames from a hook event that changes the board by [change], and what ran in each. */
+    private fun perFrame(frames: Int, change: (List<Session>) -> List<Session>): List<Map<String, Int>> {
+        board = change(board)
+        rule.mainClock.autoAdvance = false
+        runs.clear()
+        Composer.setTracer(tracer)
+        try {
+            store.showForTest(board, live = true)
+            return List(frames) {
+                rule.mainClock.advanceTimeByFrame()
+                HashMap(runs).also { runs.clear() }
+            }
+        } finally {
+            Composer.setTracer(idle)
+            rule.mainClock.autoAdvance = true
+            rule.waitForIdle()
+        }
+    }
+
+    @Test
+    fun `a change of state runs its card once and its reading twice, and nothing per frame`() {
+        // These sessions last reported long ago, and a stale reading never
+        // rolls: s1 is heard from first, then changes state.
+        count { sessions -> sessions.map { if (it.id == "s1") it.copy(message = "Reading the brief", updatedAt = System.currentTimeMillis()) else it } }
+        val frames = perFrame(80) { sessions ->
+            sessions.map { if (it.id == "s1") it.copy(status = AgentStatus.TESTING, message = "Running the suite", updatedAt = it.updatedAt + 1) else it }
+        }
+        val total = HashMap<String, Int>()
+        frames.forEach { ran -> ran.forEach { (name, n) -> total.merge(name, n, Int::plus) } }
+        assertEquals("the card once, its reading as it rolls and as it lands", mapOf("ui.SessionCard" to 1, "ui.StatusMark" to 2), total.of("ui.SessionCard", "ui.StatusMark"))
+        val busy = frames.withIndex().filter { it.value.isNotEmpty() }.map { it.index }
+        assertEquals("anything ran in two frames only, the change's and the landing's: $busy", 2, busy.size)
+    }
+
+    @Test
+    fun `a frame turning live or not runs no item`() {
+        count(message("s1", "Reading the brief"))
+        val items = arrayOf("ui.SessionCard", "ui.ProjectLabel", "ui.UsageBars", "ui.UsageSourceBlock")
+        val one = mapOf("ui.SessionCard" to 1, "ui.ProjectLabel" to 0, "ui.UsageBars" to 0, "ui.UsageSourceBlock" to 0)
+        assertEquals("live to drawn: the changed card alone", one, countDrawn(message("s2", "Planning the change")).of(*items))
+        assertEquals("drawn to live: the changed card alone", one, count(message("s4", "Writing the tests")).of(*items))
+    }
+
+    @Test
+    fun `the tick that clears the springs runs nothing`() {
+        count(message("s1", "Reading the brief"))
+        val motions = checkNotNull(BoardMotions.latestForTest?.get())
+        board = message("s1", "Editing src/limits.ts")(board)
+        rule.mainClock.autoAdvance = false
+        try {
+            val before = motions.ticks
+            store.showForTest(board, live = true)
+            var waited = 0
+            while (motions.ticks == before) {
+                rule.mainClock.advanceTimeByFrame()
+                check(++waited < 5) { "the frame never came" }
+            }
+            assertEquals("the news took one tick", before + 1, motions.ticks)
+            runs.clear()
+            Composer.setTracer(tracer)
+            try {
+                rule.mainClock.advanceTimeByFrame()
+            } finally {
+                Composer.setTracer(idle)
+            }
+            assertEquals("one more tick, to clear the springs", before + 2, motions.ticks)
+            assertEquals("and nothing ran for it", emptyMap<String, Int>(), HashMap(runs))
+            repeat(30) { rule.mainClock.advanceTimeByFrame() }
+            assertEquals("then none", before + 2, motions.ticks)
+        } finally {
+            rule.mainClock.autoAdvance = true
+        }
     }
 
     private companion object {

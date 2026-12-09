@@ -344,7 +344,18 @@ class CardMotionScreenTest {
     }
 
     @Test
-    fun `at rest the card's own node draws exactly what background and border drew`() {
+    fun `at rest the card's own node draws exactly what background and border drew, at 3x`() = assertNodeDrawsStock()
+
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-420dpi")
+    fun `at rest the card's own node draws exactly what background and border drew, at 2_625x`() = assertNodeDrawsStock()
+
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-xhdpi")
+    fun `at rest the card's own node draws exactly what background and border drew, at 2x`() = assertNodeDrawsStock()
+
+    /** Every state, stale or not, drawn by the card's node and by background and border: the same pixels. */
+    private fun assertNodeDrawsStock() {
         launch()
         val shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
         val cases = DisplayStatus.entries.flatMap { s -> listOf(s to false, s to true) }

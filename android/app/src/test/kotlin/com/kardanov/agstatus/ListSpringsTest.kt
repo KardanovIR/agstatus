@@ -28,9 +28,9 @@ import org.robolectric.util.ReflectionHelpers
  * place, lays the list out again and places every card, whatever the last
  * frame was. A Focus status line, or a machine's offline line, that comes or
  * goes on the stream is news the reader sees arrive, and slides the cards
- * below it as it always has. A roll in flight
- * lands by its own times through a change of width.
- * The real activity, five cards, the board's clock stepped a frame at a time.
+ * below it as it always has. A roll in flight lands by its own times through
+ * a change of width. The real activity, five cards, the board's clock stepped
+ * a frame at a time.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h914dp-port-xxhdpi")
