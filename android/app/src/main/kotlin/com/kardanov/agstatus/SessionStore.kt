@@ -45,6 +45,14 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
     private val _subtaskSlots = MutableStateFlow<Map<String, SubtaskLedger>>(emptyMap())
     val subtaskSlots: StateFlow<Map<String, SubtaskLedger>> = _subtaskSlots.asStateFlow()
 
+    /**
+     * What the board draws next, with the subagent rows that go with it, and
+     * whether every change since the frame before it is news the reader saw
+     * arrive. The board applies it on its frame clock (ui.BoardMotions).
+     */
+    private val _frame = MutableStateFlow(BoardFrame(emptyList(), emptyMap(), serial = 0L, quietThrough = 0L))
+    internal val frame: StateFlow<BoardFrame> = _frame.asStateFlow()
+
     private val _usage = MutableStateFlow<List<UsageInfo>>(emptyList())
     val usage: StateFlow<List<UsageInfo>> = _usage.asStateFlow()
 
@@ -393,8 +401,10 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
      * On failure the session returns to its old spot and the list refreshes.
      */
     suspend fun dismiss(session: Session) {
+        // A dismissal is news the reader made: the cards below close the gap
+        // as a stream's removal does. Putting the card back is not (below).
         if (isDemo) {
-            setSessions(_sessions.value.filter { it.id != session.id })
+            setSessions(_sessions.value.filter { it.id != session.id }, live = true)
             return
         }
         val current = _board.value ?: return
@@ -403,7 +413,7 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
         // index, which SSE events arriving during the DELETE would shift.
         val index = _sessions.value.indexOfFirst { it.id == session.id }
         val successorId = if (index >= 0) _sessions.value.getOrNull(index + 1)?.id else null
-        setSessions(_sessions.value.filter { it.id != session.id })
+        setSessions(_sessions.value.filter { it.id != session.id }, live = true)
         try {
             AgStatusApi.deleteSession(current, session.id)
         } catch (cancellation: CancellationException) {
@@ -778,6 +788,20 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
     private fun setSessions(sessions: List<Session>, live: Boolean = false) {
         _sessions.value = sessions
         _subtaskSlots.value = SubtaskSlots.resolve(_subtaskSlots.value, sessions)
+        // A frame that is not live, or comes while the board is not in front,
+        // makes every frame up to it drawn, whatever StateFlow folds into one.
+        // A write that changes nothing is no frame: a refresh that finds the
+        // board as it was must not make the next stream frame a drawn one.
+        val last = _frame.value
+        if (sessions != last.sessions || _subtaskSlots.value != last.subtaskSlots) {
+            val serial = last.serial + 1
+            _frame.value = BoardFrame(
+                sessions = sessions,
+                subtaskSlots = _subtaskSlots.value,
+                serial = serial,
+                quietThrough = if (live && boardInFront) last.quietThrough else serial,
+            )
+        }
         if (_brought.value != null && sessions.none { it.isBlocked }) _brought.value = null
         val now = clock()
         barBeat.note(sessions, now)
@@ -861,4 +885,24 @@ class SessionStore(app: Application) : AndroidViewModel(app) {
             return sortedByUpdate(fresh) + kept
         }
     }
+}
+
+/**
+ * A frame of the board: [sessions] and their [subtaskSlots], numbered. Every
+ * frame up to [quietThrough] was not live: a snapshot, a refresh, a card put
+ * back, or anything that came while the board was not in front.
+ */
+@androidx.compose.runtime.Immutable
+internal data class BoardFrame(
+    val sessions: List<Session>,
+    val subtaskSlots: Map<String, SubtaskLedger>,
+    val serial: Long,
+    val quietThrough: Long,
+) {
+    /**
+     * Whether everything between the frame numbered [shown] and this one is
+     * news the reader saw arrive. Exact however many frames StateFlow folded
+     * into this one: a single quiet frame among them makes it false.
+     */
+    fun isNewsSince(shown: Long): Boolean = quietThrough <= shown
 }
