@@ -372,4 +372,4 @@ private fun Reading(status: DisplayStatus, glyph: Dp) {
 
 /** A card's colours at rest, with no motion: for the test that holds them to background and border. */
 @VisibleForTesting
-internal fun cardColoursForTest(surface: Color, edge: Color): Modifier = Modifier.cardColours(surface, edge, null)
+internal fun Modifier.cardColoursForTest(surface: Color, edge: Color): Modifier = cardColours(surface, edge, null)

@@ -23,6 +23,7 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import com.kardanov.agstatus.ui.cardColoursForTest
 import com.kardanov.agstatus.ui.glide
 import com.kardanov.agstatus.ui.lookOf
 import com.kardanov.agstatus.ui.mix
@@ -367,7 +368,7 @@ class CardMotionScreenTest {
                 ) {
                     for ((s, stale) in cases) {
                         val colours = if (ours.value) {
-                            com.kardanov.agstatus.ui.cardColoursForTest(Theme.cardSurface(s, stale), Theme.cardEdge(s, stale))
+                            androidx.compose.ui.Modifier.cardColoursForTest(Theme.cardSurface(s, stale), Theme.cardEdge(s, stale))
                         } else {
                             androidx.compose.ui.Modifier.background(Theme.cardSurface(s, stale)).border(1.dp, Theme.cardEdge(s, stale), shape)
                         }

@@ -406,10 +406,10 @@ internal fun NeedsYouBar(
     reading: BarReading?,
     reduceMotion: Boolean,
     beats: Flow<Unit>,
-    // Whether the frame that brings or takes the bar is news: a snapshot places it.
-    moves: Boolean = true,
     onPress: () -> Unit,
     modifier: Modifier = Modifier,
+    // Whether the frame that brings or takes the bar is news: a snapshot places it.
+    moves: Boolean = true,
 ) {
     // A plain holder, not state: what the bar said last, for it to say while it leaves.
     val last = remember { LastReading() }
