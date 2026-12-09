@@ -233,6 +233,12 @@ describe('static pages', () => {
     transition-duration: 0.01ms !important;
   }
 }`);
+      // But for the card and its mark, which take no transition under it: its
+      // 0.01ms one drew the old surface and edge, and the mark in the old ink
+      // at its held strength, in the frame that drew a change.
+      expect(board).toMatch(
+        /\n@media \(prefers-reduced-motion: reduce\) \{\s*\.card,\s*\.card::after \{\s*transition: none !important;\s*\}\s*\}/,
+      );
     });
   });
 

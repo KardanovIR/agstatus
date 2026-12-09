@@ -321,6 +321,20 @@ body {
   }
 }
 
+/* The rule above turns every change of a property into a 0.01ms transition,
+ * and a transition draws its old value in its first frame: under reduced
+ * motion a change of state showed the card's old surface and edge, and its
+ * mark in the old ink at the mark's full held strength, for one frame. The
+ * card and its mark have no transition of their own (card.css; the ease and
+ * the mark are app.js's), so here they take none at all, and the frame that
+ * draws a change draws it in the new state's colours. */
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .card::after {
+    transition: none !important;
+  }
+}
+
 /* While any card shows subagent rows, each card keeps its own height. The
  * grid's rows are otherwise even, so the cards beside a card with subagents
  * stretched to its height, empty above their Focus rails (card-actions sits
