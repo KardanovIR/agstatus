@@ -16,6 +16,18 @@ import path from 'path';
 
 const HOOK = path.resolve(__dirname, '..', 'assets', 'agstatus-hook.js');
 
+/**
+ * The day the synthetic usage logs below are dated. The hook keeps
+ * PROJECT_HISTORY_DAYS (90) of history counted back from now, so a fixed date
+ * here stops being counted 90 days later; two days back is inside that window
+ * whenever the suite runs.
+ */
+const DAY = utcDay(-2);
+
+function utcDay(offset: number): string {
+  return new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+}
+
 interface Posted {
   status: string;
   message: string;
@@ -329,9 +341,9 @@ describe('per-session token totals', () => {
   }
 
   function writeCodex(id: string, lines: string[]): string {
-    const dir = path.join(home, 'sessions', '2026', '09', '07');
+    const dir = path.join(home, 'sessions', ...DAY.split('-'));
     fs.mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, `rollout-2026-09-07T10-00-00-${id}.jsonl`);
+    const file = path.join(dir, `rollout-${DAY}T10-00-00-${id}.jsonl`);
     fs.writeFileSync(file, lines.join('\n') + '\n');
     return file;
   }
@@ -364,22 +376,22 @@ describe('per-session token totals', () => {
     // Claude stamps every record with its own cwd. The session's own number
     // must not split with it — the id does not change when the folder does.
     writeClaude([
-      claudeUsageLine('/Users/x/demo', '2026-09-07T10:00:00.000Z', S1, 100),
-      claudeUsageLine('/Users/x/other', '2026-09-07T11:00:00.000Z', S1, 50),
-      claudeUsageLine('/Users/x/demo', '2026-09-07T12:00:00.000Z', S2, 7),
+      claudeUsageLine('/Users/x/demo', `${DAY}T10:00:00.000Z`, S1, 100),
+      claudeUsageLine('/Users/x/other', `${DAY}T11:00:00.000Z`, S1, 50),
+      claudeUsageLine('/Users/x/demo', `${DAY}T12:00:00.000Z`, S2, 7),
     ]);
     expect(byId(scan('claude'))).toEqual({ [S1]: 150, [S2]: 7 });
     expect(sessionPosts()[0].source).toBe('claude');
   });
 
   it('sends the absolute total on a later run, and nothing when nothing moved', () => {
-    const file = writeClaude([claudeUsageLine('/Users/x/demo', '2026-09-07T10:00:00.000Z', S1, 100)]);
+    const file = writeClaude([claudeUsageLine('/Users/x/demo', `${DAY}T10:00:00.000Z`, S1, 100)]);
     expect(byId(scan('claude'))).toEqual({ [S1]: 100 });
 
     // Nothing appended: the throttle has not elapsed and there is nothing new.
     expect(scan('claude')).toEqual([]);
 
-    fs.appendFileSync(file, claudeUsageLine('/Users/x/demo', '2026-09-07T11:00:00.000Z', S1, 75) + '\n');
+    fs.appendFileSync(file, claudeUsageLine('/Users/x/demo', `${DAY}T11:00:00.000Z`, S1, 75) + '\n');
     // The offsets are what stop the first 100 being counted twice; the row is
     // the session's total so far, not the 75 that just arrived.
     expect(byId(scan('claude', { AGSTATUS_PROJECT_FORCE: '1' }))).toEqual({ [S1]: 175 });
@@ -388,17 +400,17 @@ describe('per-session token totals', () => {
   it('counts only what a plan is charged for, ignoring cache reads', () => {
     // 900k cache-read tokens sit in every fixture record above; a session that
     // spent 12 tokens must read as 12.
-    writeClaude([claudeUsageLine('/Users/x/demo', '2026-09-07T10:00:00.000Z', S1, 12)]);
+    writeClaude([claudeUsageLine('/Users/x/demo', `${DAY}T10:00:00.000Z`, S1, 12)]);
     expect(byId(scan('claude'))).toEqual({ [S1]: 12 });
   });
 
   it('takes a Codex session id from the rollout filename', () => {
     const id = '33333333-3333-4333-8333-333333333333';
     writeCodex(id, [
-      codexMeta('/Users/x/gamma', '2026-09-07T09:00:00.000Z'),
-      codexTokens('2026-09-07T09:01:00.000Z', 1000),
-      codexTokens('2026-09-07T09:02:00.000Z', 2500),
-      codexTokens('2026-09-07T09:03:00.000Z', 2500), // a repeat adds nothing
+      codexMeta('/Users/x/gamma', `${DAY}T09:00:00.000Z`),
+      codexTokens(`${DAY}T09:01:00.000Z`, 1000),
+      codexTokens(`${DAY}T09:02:00.000Z`, 2500),
+      codexTokens(`${DAY}T09:03:00.000Z`, 2500), // a repeat adds nothing
     ]);
     expect(byId(scan('codex'))).toEqual({ [id]: 2500 });
   });
@@ -408,9 +420,9 @@ describe('per-session token totals', () => {
     // an unbounded string out of a log is neither safe nor within the chunk
     // arithmetic the 16kb body cap depends on.
     writeClaude([
-      claudeUsageLine('/Users/x/demo', '2026-09-07T10:00:00.000Z', 'a'.repeat(200), 9),
-      claudeUsageLine('/Users/x/demo', '2026-09-07T10:00:00.000Z', '../../etc/passwd', 9),
-      claudeUsageLine('/Users/x/demo', '2026-09-07T10:00:00.000Z', 'ok-1', 9),
+      claudeUsageLine('/Users/x/demo', `${DAY}T10:00:00.000Z`, 'a'.repeat(200), 9),
+      claudeUsageLine('/Users/x/demo', `${DAY}T10:00:00.000Z`, '../../etc/passwd', 9),
+      claudeUsageLine('/Users/x/demo', `${DAY}T10:00:00.000Z`, 'ok-1', 9),
     ]);
     expect(byId(scan('claude'))).toEqual({ 'ok-1': 9 });
   });
@@ -418,7 +430,7 @@ describe('per-session token totals', () => {
   it('splits a large report into bodies the server will accept', () => {
     const lines: string[] = [];
     for (let i = 0; i < 250; i++) {
-      lines.push(claudeUsageLine('/Users/x/demo', '2026-09-07T10:00:00.000Z',
+      lines.push(claudeUsageLine('/Users/x/demo', `${DAY}T10:00:00.000Z`,
         `${String(i).padStart(8, '0')}-4444-4444-8444-444444444444`, 1));
     }
     writeClaude(lines);
@@ -429,7 +441,7 @@ describe('per-session token totals', () => {
   });
 
   it('survives a corrupt scan state instead of reporting nonsense', () => {
-    writeClaude([claudeUsageLine('/Users/x/demo', '2026-09-07T10:00:00.000Z', S1, 100)]);
+    writeClaude([claudeUsageLine('/Users/x/demo', `${DAY}T10:00:00.000Z`, S1, 100)]);
     expect(byId(scan('claude'))).toEqual({ [S1]: 100 });
     for (const name of fs.readdirSync(tmp).filter((n) => n.startsWith('agstatus-projects-'))) {
       fs.writeFileSync(path.join(tmp, name), `{"sessions":{"${S1}":{"tokens":"nope"}},"days":`);
@@ -440,7 +452,7 @@ describe('per-session token totals', () => {
   });
 
   it('reports nothing at all with AGSTATUS_USAGE=off', () => {
-    writeClaude([claudeUsageLine('/Users/x/demo', '2026-09-07T10:00:00.000Z', S1, 100)]);
+    writeClaude([claudeUsageLine('/Users/x/demo', `${DAY}T10:00:00.000Z`, S1, 100)]);
     expect(scan('claude', { AGSTATUS_USAGE: 'off' })).toEqual([]);
   });
 });

@@ -12,6 +12,19 @@ import path from 'path';
 
 const HOOK = path.resolve(__dirname, '..', 'assets', 'agstatus-hook.js');
 
+/**
+ * The day the synthetic logs below are dated, and the day before it. The hook
+ * keeps PROJECT_HISTORY_DAYS (90) of history counted back from now, so a fixed
+ * date here stops being counted 90 days later; two days back is inside that
+ * window whenever the suite runs.
+ */
+const DAY = utcDay(-2);
+const DAY_BEFORE = utcDay(-3);
+
+function utcDay(offset: number): string {
+  return new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+}
+
 interface Row { project: string; day: string; tokens: number }
 interface Post { source: string; days: Row[] }
 
@@ -53,10 +66,10 @@ function writeClaude(session: string, lines: string[], project = 'demo') {
   return file;
 }
 
-function writeCodex(name: string, lines: string[], day = '2026/09/07') {
+function writeCodex(name: string, lines: string[], day = DAY.replaceAll('-', '/')) {
   const dir = path.join(home, 'sessions', ...day.split('/'));
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `rollout-2026-09-07T10-00-00-${name}.jsonl`);
+  const file = path.join(dir, `rollout-${DAY}T10-00-00-${name}.jsonl`);
   fs.writeFileSync(file, lines.join('\n') + '\n');
   return file;
 }
@@ -128,101 +141,101 @@ describe('Claude per-project token spend', () => {
     // Cache reads are ~94% of raw volume and a small share of what a plan
     // limit charges; counting them ranks by context size, not by spend.
     writeClaude('s1', [
-      claudeLine('/Users/x/demo', '2026-09-07T10:00:00.000Z',
+      claudeLine('/Users/x/demo', `${DAY}T10:00:00.000Z`,
         { input: 100, output: 50, cacheCreate: 200, cacheRead: 900_000 }),
     ]);
-    expect(byKey(run('claude'))).toEqual({ 'demo/2026-09-07': 350 });
+    expect(byKey(run('claude'))).toEqual({ [`demo/${DAY}`]: 350 });
   });
 
   it('buckets by UTC day and by the record\'s own cwd', () => {
     writeClaude('s1', [
-      claudeLine('/Users/x/alpha', '2026-09-06T23:30:00.000Z', { output: 10 }),
-      claudeLine('/Users/x/alpha', '2026-09-07T00:30:00.000Z', { output: 20 }),
-      claudeLine('/Users/x/beta', '2026-09-07T01:00:00.000Z', { output: 30 }),
+      claudeLine('/Users/x/alpha', `${DAY_BEFORE}T23:30:00.000Z`, { output: 10 }),
+      claudeLine('/Users/x/alpha', `${DAY}T00:30:00.000Z`, { output: 20 }),
+      claudeLine('/Users/x/beta', `${DAY}T01:00:00.000Z`, { output: 30 }),
     ]);
     expect(byKey(run('claude'))).toEqual({
-      'alpha/2026-09-06': 10, 'alpha/2026-09-07': 20, 'beta/2026-09-07': 30,
+      [`alpha/${DAY_BEFORE}`]: 10, [`alpha/${DAY}`]: 20, [`beta/${DAY}`]: 30,
     });
   });
 
   it('reports only what is new on a second run, and keeps the running total', () => {
-    const file = writeClaude('s1', [claudeLine('/Users/x/demo', '2026-09-07T10:00:00.000Z', { output: 10 })]);
-    expect(byKey(run('claude'))).toEqual({ 'demo/2026-09-07': 10 });
+    const file = writeClaude('s1', [claudeLine('/Users/x/demo', `${DAY}T10:00:00.000Z`, { output: 10 })]);
+    expect(byKey(run('claude'))).toEqual({ [`demo/${DAY}`]: 10 });
 
     // Nothing appended and the throttle is still warm: no second report.
     expect(run('claude')).toEqual([]);
 
-    fs.appendFileSync(file, claudeLine('/Users/x/demo', '2026-09-07T11:00:00.000Z', { output: 5 }) + '\n');
+    fs.appendFileSync(file, claudeLine('/Users/x/demo', `${DAY}T11:00:00.000Z`, { output: 5 }) + '\n');
     // AGSTATUS_PROJECT_FORCE bypasses only the throttle, not the offsets.
     const second = byKey(run('claude', { AGSTATUS_PROJECT_FORCE: '1' }));
-    expect(second).toEqual({ 'demo/2026-09-07': 15 }); // absolute, not a delta
+    expect(second).toEqual({ [`demo/${DAY}`]: 15 }); // absolute, not a delta
   });
 
   it('does not count a transcript twice through a symlinked directory', () => {
     // Claude Code links a shared subagent workflow into every session that
     // used it; following those links inflates the project's total.
-    writeClaude('real', [claudeLine('/Users/x/demo', '2026-09-07T10:00:00.000Z', { output: 100 })]);
+    writeClaude('real', [claudeLine('/Users/x/demo', `${DAY}T10:00:00.000Z`, { output: 100 })]);
     const linkDir = path.join(home, '.claude', 'projects', '-Users-x-demo', 'other');
     fs.mkdirSync(linkDir, { recursive: true });
     fs.symlinkSync(path.join(home, '.claude', 'projects', '-Users-x-demo', 'real'),
                    path.join(linkDir, 'linked'), 'dir');
-    expect(byKey(run('claude'))).toEqual({ 'demo/2026-09-07': 100 });
+    expect(byKey(run('claude'))).toEqual({ [`demo/${DAY}`]: 100 });
   });
 
   it('ignores records with no usable usage or timestamp', () => {
     writeClaude('s1', [
-      JSON.stringify({ type: 'user', timestamp: '2026-09-07T10:00:00.000Z' }),
+      JSON.stringify({ type: 'user', timestamp: `${DAY}T10:00:00.000Z` }),
       '{ not json',
       JSON.stringify({ type: 'assistant', cwd: '/Users/x/demo', message: { usage: { output_tokens: 5 } } }),
-      claudeLine('/Users/x/demo', '2026-09-07T10:00:00.000Z', { output: 7 }),
+      claudeLine('/Users/x/demo', `${DAY}T10:00:00.000Z`, { output: 7 }),
     ]);
-    expect(byKey(run('claude'))).toEqual({ 'demo/2026-09-07': 7 });
+    expect(byKey(run('claude'))).toEqual({ [`demo/${DAY}`]: 7 });
   });
 });
 
 describe('Codex per-project token spend', () => {
   it('turns the running total into per-day spend', () => {
     writeCodex('a', [
-      codexMeta('/Users/x/gamma', '2026-09-07T09:00:00.000Z'),
-      codexTokens('2026-09-07T09:01:00.000Z', 1000),
-      codexTokens('2026-09-07T09:02:00.000Z', 2500),
-      codexTokens('2026-09-07T09:03:00.000Z', 2500), // repeat adds nothing
+      codexMeta('/Users/x/gamma', `${DAY}T09:00:00.000Z`),
+      codexTokens(`${DAY}T09:01:00.000Z`, 1000),
+      codexTokens(`${DAY}T09:02:00.000Z`, 2500),
+      codexTokens(`${DAY}T09:03:00.000Z`, 2500), // repeat adds nothing
     ]);
-    expect(byKey(run('codex'))).toEqual({ 'gamma/2026-09-07': 2500 });
+    expect(byKey(run('codex'))).toEqual({ [`gamma/${DAY}`]: 2500 });
   });
 
   it('takes the project from the session metadata', () => {
     writeCodex('a', [
-      codexMeta('/Users/x/one', '2026-09-07T09:00:00.000Z'),
-      codexTokens('2026-09-07T09:01:00.000Z', 42),
+      codexMeta('/Users/x/one', `${DAY}T09:00:00.000Z`),
+      codexTokens(`${DAY}T09:01:00.000Z`, 42),
     ]);
     writeCodex('b', [
-      codexMeta('/Users/x/two', '2026-09-07T09:00:00.000Z'),
-      codexTokens('2026-09-07T09:01:00.000Z', 58),
+      codexMeta('/Users/x/two', `${DAY}T09:00:00.000Z`),
+      codexTokens(`${DAY}T09:01:00.000Z`, 58),
     ]);
-    expect(byKey(run('codex'))).toEqual({ 'one/2026-09-07': 42, 'two/2026-09-07': 58 });
+    expect(byKey(run('codex'))).toEqual({ [`one/${DAY}`]: 42, [`two/${DAY}`]: 58 });
   });
 
   it('restarts rather than going negative if the total resets', () => {
     writeCodex('a', [
-      codexMeta('/Users/x/gamma', '2026-09-07T09:00:00.000Z'),
-      codexTokens('2026-09-07T09:01:00.000Z', 5000),
-      codexTokens('2026-09-07T09:02:00.000Z', 300),
+      codexMeta('/Users/x/gamma', `${DAY}T09:00:00.000Z`),
+      codexTokens(`${DAY}T09:01:00.000Z`, 5000),
+      codexTokens(`${DAY}T09:02:00.000Z`, 300),
     ]);
-    expect(byKey(run('codex'))).toEqual({ 'gamma/2026-09-07': 5300 });
+    expect(byKey(run('codex'))).toEqual({ [`gamma/${DAY}`]: 5300 });
   });
 });
 
 describe('reporting rules', () => {
   it('sends nothing when AGSTATUS_USAGE=off', () => {
-    writeClaude('s1', [claudeLine('/Users/x/demo', '2026-09-07T10:00:00.000Z', { output: 10 })]);
+    writeClaude('s1', [claudeLine('/Users/x/demo', `${DAY}T10:00:00.000Z`, { output: 10 })]);
     expect(run('claude', { AGSTATUS_USAGE: 'off' })).toEqual([]);
   });
 
   it('splits a large report into chunks the server will accept', () => {
     const lines: string[] = [];
     for (let i = 0; i < 250; i++) {
-      lines.push(claudeLine(`/Users/x/p${i}`, '2026-09-07T10:00:00.000Z', { output: 1 }));
+      lines.push(claudeLine(`/Users/x/p${i}`, `${DAY}T10:00:00.000Z`, { output: 1 }));
     }
     writeClaude('s1', lines);
     const rows = run('claude');
@@ -235,9 +248,9 @@ describe('reporting rules', () => {
   });
 
   it('--backfill rescans everything from the start', () => {
-    writeClaude('s1', [claudeLine('/Users/x/demo', '2026-09-07T10:00:00.000Z', { output: 10 })]);
-    expect(byKey(run('claude'))).toEqual({ 'demo/2026-09-07': 10 });
+    writeClaude('s1', [claudeLine('/Users/x/demo', `${DAY}T10:00:00.000Z`, { output: 10 })]);
+    expect(byKey(run('claude'))).toEqual({ [`demo/${DAY}`]: 10 });
     // Offsets say there is nothing new, but a backfill ignores them.
-    expect(byKey(run('claude', {}, ['--backfill']))).toEqual({ 'demo/2026-09-07': 10 });
+    expect(byKey(run('claude', {}, ['--backfill']))).toEqual({ [`demo/${DAY}`]: 10 });
   });
 });
