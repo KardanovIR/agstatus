@@ -24,13 +24,13 @@ import org.robolectric.util.ReflectionHelpers
 /**
  * The list's springs run only in the layout pass of a frame that is news
  * (BoardMotions.springs): a card news brings slides the cards below it, and
- * a turn of the phone or a change of width, which the activity takes in
- * place, lays the list out again and places every card, whatever the last
- * frame was. A Focus status line, or a machine's offline line, that comes or
- * goes on the stream is news the reader sees arrive, and slides the cards
- * below it as it always has. A roll in flight lands by its own times through
- * a change of width. The real activity, five cards, the board's clock stepped
- * a frame at a time.
+ * a turn of the phone or a change of width or density, which the activity
+ * takes in place, lays the list out again and places every card, whatever
+ * the last frame was. A Focus status line, or a machine's offline line, that
+ * comes or goes on the stream is news the reader sees arrive, and slides the
+ * cards below it as it always has. A roll in flight lands by its own times
+ * through a change of width. The real activity, five cards, the board's clock
+ * stepped a frame at a time.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h914dp-port-xxhdpi")
@@ -83,7 +83,7 @@ class ListSpringsTest {
 
     private fun heightOf(i: Int): Int = rule.onNode(hasText("Msg$i:", substring = true)).fetchSemanticsNode().size.height
 
-    /** A change of width the activity takes in place (configChanges), as a turn or a resized window brings it. */
+    /** A change of width or density the activity takes in place (configChanges), as a turn, a resized window or a new display size brings it. */
     private fun resize(qualifiers: String) {
         val activity = checkNotNull(controller)
         RuntimeEnvironment.setQualifiers(qualifiers)
@@ -142,6 +142,26 @@ class ListSpringsTest {
         val off = framesOffFinal { resize("w240dp-h800dp-port-xxhdpi") }
         println("MEASURE 411 to 240dp after a drawn frame: $off of 40 frames off the final layout")
         assertTrue("$off of 40 frames off the final layout", off <= 1)
+    }
+
+    /**
+     * A new display size: a phone's 1080 × 2400 px from 420 to 480 dpi. The
+     * cards are laid out again at the new density and placed. They are off
+     * their final layout in two frames only: the change's first, before the
+     * new density is composed, and the next, where a pass that is not news
+     * draws them where they stood (a width change shows only that one). On a
+     * phone the navigation bar is resized too, and the system animates its
+     * inset (0.3 s on Android 16); the list's bottom edge follows it, as it
+     * always has, and no card moves.
+     */
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-port-420dpi")
+    fun `a change of density after news places every card at once`() {
+        launch()
+        news()
+        val off = framesOffFinal { resize("w360dp-h800dp-port-480dpi") }
+        println("MEASURE 420 to 480dpi after news: $off of 40 frames off the final layout")
+        assertTrue("$off of 40 frames off the final layout", off <= 2)
     }
 
     /**
