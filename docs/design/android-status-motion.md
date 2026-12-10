@@ -66,7 +66,7 @@ each saying whether it is news.
 | A card that changes project | It moves to its new section as before, and its reading still rolls. |
 | Going stale | Drawn. |
 | Heard from again after stale | One line throughout: a stale reading never rolls. The colours ease from the stale look over 0.40 s. The mark: none for the same state, a phase's for a phase, full ink for a turn. |
-| A turn of the phone, a change of width or density | The list is laid out again and every card placed: nothing slides. Motion already in flight lands by its own times, and the card keeps one height in each form. A change of text size recreates the activity and is drawn. |
+| A turn of the phone, a change of width or density | The list is laid out again and every card placed: nothing slides. Motion already in flight lands by its own times, and the card keeps one height in each form. A new density resizes the navigation bar too, and the system animates its inset (0.3 s on Android 16): the list's bottom edge follows it, as in 1.7.0, and no card moves. A change of text size recreates the activity and is drawn. |
 | Remove animations (animator duration scale 0) | Nothing rolls, eases or slides; the change is drawn in its first frame. Phase: the edge at 55% at once, held 1.6 s, gone by 2.0 s. Turn: full ink at once, held 2.7 s, gone by 3.0 s. Into BLOCKED: nothing. No frame is drawn during a hold. Turned off mid-motion, everything lands within two frames. Other scales multiply every time above. |
 | More contrast (Android 14 and later) | A phase peaks at 0.70; a turn stays at full ink. Edges as before. |
 | 240 dp at 200% text | The stacked header's reading rolls on its own line at the start. Height constant. |
@@ -96,18 +96,23 @@ each saying whether it is news.
 Measured in the suite (Robolectric, the real activity at 411 × 914 dp, its
 clock stepped a frame at a time): a card news adds above slides the cards below
 for 27 of 40 frames; a change of width after news, or after a drawn frame,
-places them (1 of 40 frames off the final layout); a Focus press slides the
-cards below for 22 of 40 frames, as 1.7.0 does, and so does a machine going
-offline; with the board not in front they are placed; a burst of ten changes
-200 ms apart never shows more than three lines; a change of width mid-roll
-keeps the card at one height in each form (318 px at 411 dp, 365 px at 240 dp)
-and lands at +400 ms.
+places them (1 of 40 frames off the final layout), and so does a change of
+density after news (2 of 40: its first frame comes before the new density is
+composed); a Focus press slides the cards below for 22 of 40 frames, as 1.7.0
+does, and so does a machine going offline; with the board not in front they
+are placed; a burst of ten changes 200 ms apart never shows more than three
+lines; a change of width mid-roll keeps the card at one height in each form
+(318 px at 411 dp, 365 px at 240 dp) and lands at +400 ms.
 
 Measured on an emulator (1080 × 2400 at 420 dpi, 411 dp, host GPU): the frozen
 demo's screenshot is byte-identical to 1.7.0's, and neither renders a frame in
 6 s at rest. On a board fed by the real server, a phase, a block, its answer, a
 new prompt and a finish rendered 287 frames in all (67 + 25 + 65 × 3), the
-block's 25 over 400 ms, then none in the 8 s after the last.
+block's 25 over 400 ms, then none in the 8 s after the last. A change of
+density (420 to 480 dpi and back) renders 3 frames of its own; the system's
+0.3 s animation of the navigation bar's inset then adds 16 or 17, in which only
+the list's bottom edge moves, a pixel a frame. 1.7.0 follows the same inset,
+and slides every card meanwhile.
 
 ## What is live, and why
 
@@ -165,8 +170,9 @@ and its composables counted through the composition tracer:
   beat.
 - `OffScreenChangeTest.kt`: a card out of view, and one just past the bottom
   edge, are drawn; one in view rolls.
-- `ListSpringsTest.kt`: news slides, a change of width places, a roll lands
-  through a change of width, and Focus and presence lines slide as before.
+- `ListSpringsTest.kt`: news slides, a change of width or density places, a
+  roll lands through a change of width, and Focus and presence lines slide as
+  before.
 - `AwayAndBackTest.kt`: changes while the app was stopped, a snapshot on the
   way back and a return from the session screen are drawn in their first
   frame, the same pixels as a fresh board, and the next change rolls.
@@ -184,7 +190,8 @@ Each rule was checked against a build that broke it: with frames that are not
 news rolling, the away-and-back tests fail; with the out-of-view rule removed,
 the off-screen tests fail; with the springs gated on the frame's liveness in
 place of the layout pass, a change of width after news slides 23 of 40 frames
-and the list test fails; with a block marked, the two-card test fails.
+and one of density 25, and the list tests fail; with a block marked, the
+two-card test fails.
 
 **On an emulator**, briefly: the frozen demo against 1.7.0 and the board fed by
 the real server, as measured above, with each change's frames laid side by
