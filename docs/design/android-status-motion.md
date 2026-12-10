@@ -110,9 +110,9 @@ demo's screenshot is byte-identical to 1.7.0's, and neither renders a frame in
 new prompt and a finish rendered 287 frames in all (67 + 25 + 65 × 3), the
 block's 25 over 400 ms, then none in the 8 s after the last. A change of
 density (420 to 480 dpi and back) renders 3 frames of its own; the system's
-0.3 s animation of the navigation bar's inset then adds 16 or 17, in which only
-the list's bottom edge moves, a pixel a frame. 1.7.0 follows the same inset,
-and slides every card meanwhile.
+0.3 s animation of the navigation bar's inset then adds 17, in which only the
+list's bottom edge moves, 9 px in all, a pixel at a time. 1.7.0 follows the
+same inset, and the cards in view slide meanwhile.
 
 ## What is live, and why
 
