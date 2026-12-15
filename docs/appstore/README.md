@@ -13,6 +13,7 @@ lists the sizes that slot will take:
 
 | Directory | Pixels | Captured on | Slot |
 | --- | --- | --- | --- |
+| `6.3/` | **1206 × 2622** | iPhone 17 Pro | iPhone with Dynamic Island (medium display). Use this set for the required iPhone slot. |
 | `6.5/` | **1284 × 2778** | iPhone 14 Plus | 6.5" iPhone. Also accepts 1242 × 2688 and either landscape. |
 | `6.9/` | **1320 × 2868** | iPhone 17 Pro Max | 6.9" iPhone. |
 | `ipad/` | **2064 × 2752** | iPad Pro 13" (M5) | 13" iPad, portrait. Required — the app is universal. |

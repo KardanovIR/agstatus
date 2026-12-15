@@ -72,6 +72,7 @@ set natively rather than scaling one to fit another:
 
 | Slot | Pixels | Simulator |
 | --- | --- | --- |
+| 6.3" iPhone (Dynamic Island, medium) | 1206 × 2622 | iPhone 17 Pro |
 | 6.5" iPhone | 1284 × 2778 | iPhone 14 Plus |
 | 6.9" iPhone | 1320 × 2868 | iPhone 17 Pro Max |
 | 13" iPad | 2064 × 2752 | iPad Pro 13" (M5) |
@@ -136,23 +137,20 @@ Mac) — it explains that
 - the QR code encodes a **board URL** — scanning it is the same as typing a
   link.
 
-Two ways for a reviewer to see a populated app, and both should be offered:
+For 1.8.0 the review notes point to **Explore a demo board** on the welcome
+screen. It runs offline and includes session history and per-project usage.
+The reviewer can try the app without a login, camera permission or a paired
+computer. This version does not depend on a separate live review board.
 
-1. **Demo mode** — “Explore a demo board” on the welcome screen. No network, no setup.
-   This now covers the new usage screen too: history and per-project rows are
-   synthesised locally, so the whole feature is reachable offline.
-2. **The demo board QR** — `appreview-board-qr.png` in the private folder,
-   attached under App Review Information → Attachments.
-
-> **Keep the keepalive cron running until this version is approved.**
-> Multi-tenant sessions expire after 24 hours, so the demo board empties
-> without `appreview-keepalive.sh` (6-hourly on the mini PC). It is only safe
-> to remove once there is no submission in flight.
+For a release that also offers a live demo, check that the dedicated review
+board is populated before attaching its QR code to App Review Information.
+Keep that file out of the repository. Sessions expire after 24 hours, so
+keep the six-hour refresh running while a live demo is under review.
 
 ## 5. Submit, then afterwards
 
 Submit for review. When it is approved and released:
 
-- Remove the keepalive cron from the mini PC (`crontab -e`) if you are not
-  going straight into another submission.
+- If you used a live demo, check whether another submission still needs it
+  before retiring its refresh job.
 - Note the build number that shipped, so the next release starts above it.
