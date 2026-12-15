@@ -8,8 +8,8 @@
 
 <p align="center">
   <img src="docs/screenshots/ios-welcome.png" width="230" alt="AgStatus iOS — setup screen, with the option to try the demo board">
-  <img src="docs/screenshots/ios-board.png" width="320" alt="AgStatus iOS — the live board: plan-limit blocks for Claude and Codex, then two project sections, one holding a blocked card, the other a card listing two running subagents above a testing card; along the bottom, the needs-you bar names the blocked session and its project">
-  <img src="docs/screenshots/ios-usage.png" width="230" alt="AgStatus iOS — thirty days of token spend, with three plan limits drawn over it as solid, dashed and dotted lines, and a breakdown per project">
+  <img src="docs/screenshots/ios-board.png" width="320" alt="The iPhone board with six plan meters, an approval request, and a button to bring the session to the front on its computer">
+  <img src="docs/screenshots/ios-usage.png" width="230" alt="Daily tokens and plan use on separate charts, followed by each project’s share of total tokens">
 </p>
 
 ## How it works
@@ -78,7 +78,9 @@ Details in [docs/hooks.md](docs/hooks.md).
   mark. See [docs/hooks.md](docs/hooks.md#card-names-and-projects).
 - **The needs-you bar** — while anything is blocked, one bar along the bottom
   edge names the session and its project. Press it and that card comes into
-  view, ringed for two seconds; press again for the next one.
+  view, ringed for two seconds. Press again for the next one. On iOS,
+  **Show session** finds the card. **Bring to front** raises the window on
+  the named computer, where you review the request.
 - **Subagents on the card** — each running subagent of a session (Agent
   tool, background, workflow, Codex sub-agent) is a row on its parent's card:
   what it was asked to do, what it is doing, its state. One waiting on approval
@@ -94,13 +96,14 @@ Details in [docs/hooks.md](docs/hooks.md).
 - **Plan-limit bars** — one block per agent, up to three across: the session
   and weekly windows for Claude and for Codex, including per-model caps, each
   with the time until it resets. Read locally; only percentages are sent.
-- **Where the tokens went** — tap a limit block for thirty days of spend:
-  tokens per day as bars, the plan limits drawn over them as lines, and a
-  ranked breakdown per project. Cards carry their own session's total.
+- **Where the tokens went** — tap a limit block to see thirty days of daily
+  token counts, plan limits and each project's share of the total. On iOS,
+  the two charts use the same dates. Cards carry their own session's total.
 - **Session history** — in the app, every status change and command for a
   session, timestamped.
 - **Streaks** — a day counter with a wood → platinum ladder, so a long run of
-  active days is visible. iOS only for now.
+  active days is visible. On iOS, blocked sessions take the streak's place
+  until the requests are resolved.
 - **Demo mode** — try the iOS app with fake sessions, no server, no data sent.
 - **Privacy switch** — `--minimal` sends tool names only, never command text,
   names cards after their folder, never a Claude session's title (which is

@@ -179,7 +179,9 @@ struct BoardView: View {
                 }
                 BoardStatusItem {
                     if store.isDemo && !lampForScreenshots {
-                        demoBadge
+                        // Exit Demo already identifies this mode when the badge
+                        // would crowd the title at larger text sizes.
+                        if !typeSize.isAccessibilitySize { demoBadge }
                     } else {
                         connectionDot
                     }
@@ -209,6 +211,7 @@ struct BoardView: View {
                     .accessibilityLabel("Settings")
                 }
             }
+            .modifier(SessionRemovalPresenter())
             .task { await openHistoryForScreenshots() }
             .sheet(isPresented: $showPairSheet) { PairSheet() }
             .sheet(isPresented: $showSettings) { SettingsView() }
@@ -244,6 +247,7 @@ struct BoardView: View {
                 // A different board's first connect is not a reconnection.
                 announcedDrop = false
                 dropWait?.cancel()
+                dropWait = nil
             }
             .onChange(of: store.isDemo) { startOver() }
             // The ring says "this is the blocked card you asked for". Once the
@@ -270,6 +274,10 @@ struct BoardView: View {
         drawn.scroller = scroller
         let bar = store.connection == .boardGone ? nil : plan.needsYou?.face
         return reachingBar(VStack(spacing: 0) {
+            if showsInterruption {
+                ReconnectNotice(lastUpdate: store.lastBoardUpdate)
+                    .accessibilitySortPriority(4)
+            }
             if !plan.heads.isEmpty && store.connection != .boardGone
                 && !(plan.idle ? plan.idleHeadsScroll : plan.headsScroll) {
                 pinned(plan)
@@ -311,7 +319,7 @@ struct BoardView: View {
             .accessibilityElement(children: .contain)
             .accessibilitySortPriority(1)
 
-            // The board's one alarm, between the board and the streak, and
+            // The board's one alarm takes the streak's place,
             // only while something is blocked (`NeedsYouBar`). Outside the
             // scroll view, so whatever the reader has scrolled to, it stays
             // in view.
@@ -333,7 +341,7 @@ struct BoardView: View {
             // Absent until the first fetch lands, and absent again if it
             // fails — `days > 0` covers both. A streak is ambient; an
             // apology where a number should be is worse than silence.
-            if store.streak.days > 0 && store.connection != .boardGone {
+            if bar == nil && store.streak.days > 0 && store.connection != .boardGone {
                 StreakBar(streak: store.streak)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -405,6 +413,8 @@ struct BoardView: View {
     /// Forgets every card's side, slots and open list, and where the bar had
     /// got to, for a board that is no longer the one they were kept for.
     private func startOver() {
+        // A detail screen and its cached readings belong to exactly one board.
+        path = NavigationPath()
         sides = CardSides().resolved(for: sections)
         subtaskSlots = SubtaskSlots()
         expandedSubtasks = []
@@ -417,7 +427,8 @@ struct BoardView: View {
     /// Debug-only deep links so screenshot automation can reach the pushed
     /// screens and the states only a touch makes, none of which have a launch
     /// argument, and simctl cannot tap.
-    /// AGSTATUS_OPEN_SHEET=settings|pair presents that sheet;
+    /// AGSTATUS_OPEN_SHEET=settings|pair presents that sheet, or remove
+    /// opens the confirmation for a sample card in demo mode.
     /// AGSTATUS_OPEN_HISTORY=1 opens the first session's timeline, and
     /// AGSTATUS_OPEN_HISTORY=<session id> that session's;
     /// AGSTATUS_OPEN_USAGE=<source> opens that agent's usage history;
@@ -431,6 +442,11 @@ struct BoardView: View {
         switch environment["AGSTATUS_OPEN_SHEET"] {
         case "settings": showSettings = true; return
         case "pair": showPairSheet = true; return
+        case "remove" where store.isDemo:
+            if let session = store.sessions.first(where: { $0.status == .blocked }) ?? store.sessions.first {
+                store.requestRemoval(session)
+            }
+            return
         default: break
         }
         if let source = environment["AGSTATUS_OPEN_USAGE"], !source.isEmpty {
@@ -771,11 +787,13 @@ struct BoardView: View {
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                Button(role: .destructive) {
-                    Task { await store.dismiss(session) }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                // A destructive role here would animate the row away before
+                // the user has confirmed anything.
+                Button {
+                    store.requestRemoval(session)
                 } label: {
-                    Label("Dismiss", systemImage: "xmark.circle.fill")
+                    Label("Remove…", systemImage: "trash")
                 }
                 .tint(Theme.destructiveFill)
             }
@@ -1147,7 +1165,7 @@ struct BoardView: View {
     /// are drawn, not said — for the reason a snapshot clears the closing
     /// beats. Nor is anything a fetch brings in while the stream is down,
     /// nor, with the stream live, a block the board took in by itself with
-    /// no frame: a card a refused dismissal put back, or a block a fetch
+    /// no frame: a block a fetch
     /// brought in (`StandingBlocks`). A session that has been said is not
     /// said again for a minute, which is as often as the server would push
     /// it.
@@ -1302,7 +1320,7 @@ struct BoardView: View {
     /// Read as it is now, whichever copy of the board asks: the end of a half
     /// second asks from the copy its task was started with (`LivePhase`).
     private var boardInFront: Bool {
-        livePhase.active && path.isEmpty && !showSettings && !showPairSheet
+        livePhase.active && path.isEmpty && !showSettings && !showPairSheet && store.removalQueue.isEmpty
     }
 
     /// The same, as the pass being drawn sees it, on a board watching the
@@ -1315,7 +1333,7 @@ struct BoardView: View {
     /// reaches the board in the snapshot of the reconnect, once they are
     /// back, and that is no more news than a launch's first snapshot.
     private var shownInFront: Bool {
-        scenePhase == .active && path.isEmpty && !showSettings && !showPairSheet
+        scenePhase == .active && path.isEmpty && !showSettings && !showPairSheet && store.removalQueue.isEmpty
             && (store.connection == .live || store.connection == .demo)
     }
 
@@ -1515,7 +1533,9 @@ struct BoardView: View {
         Text("No agents yet")
             .font(.system(.title2, design: .rounded).weight(.semibold))
             .foregroundStyle(Theme.textPrimary)
-        Text("Pair your computer and your coding agents will show up here the moment they report in.")
+        Text(store.board?.token != nil
+             ? "Pair your computer, then start a Claude Code or Codex session to see it here."
+             : "Send updates to the webhook below to see your coding agents here.")
             .font(.subheadline)
             .foregroundStyle(Theme.textSecondary)
             .multilineTextAlignment(.center)
@@ -1535,13 +1555,24 @@ struct BoardView: View {
         }
 
         if let board = store.board {
-            VStack(spacing: 8) {
-                Text("Or send updates straight to the webhook:")
-                    .font(.caption)
-                    .foregroundStyle(Theme.textSecondary)
+            if board.token == nil {
+                // Boards without pairing codes still need their one setup path.
                 webhookRow(board.webhookURL)
+            } else {
+                DisclosureGroup {
+                    Text("Send agent updates directly to this private webhook.")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.textSecondary)
+                        .padding(.vertical, Theme.Space.sm)
+                    webhookRow(board.webhookURL)
+                } label: {
+                    Text("Advanced")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                }
+                .tint(Theme.textSecondary)
+                .frame(maxWidth: 410)
             }
-            .padding(.top, 16)
         }
     }
 
@@ -1784,9 +1815,18 @@ struct BoardView: View {
         }
     }
 
+    /// Reuse the announcement grace period so brief reconnects do not
+    /// displace the cards. A cold board already has a connection screen.
+    private var showsInterruption: Bool {
+        guard !store.sessions.isEmpty || !store.usage.isEmpty else { return false }
+        switch lampState {
+        case .connecting, .reconnecting: return announcedDrop || lampForScreenshots
+        default: return false
+        }
+    }
+
     /// Says a lasting change of connection aloud, for a reader whose cursor
-    /// is on the cards. The lamp is the only other place it shows, and the
-    /// cards go on drawing a board that has stopped updating.
+    /// is on the cards.
     ///
     /// A drop is said once it has lasted five seconds: a stream drops and
     /// comes back within a breath often enough that saying each one would
@@ -1801,13 +1841,18 @@ struct BoardView: View {
     /// that is gone is said at once: it does not come back.
     private func announceConnection(from old: SessionStore.Connection, to new: SessionStore.Connection) {
         switch (old, new) {
-        case (_, .reconnecting):
+        case (_, .connecting), (_, .reconnecting):
             let wasLive = old == .live
+            guard !announcedDrop else { return }
+            // Do not restart the five seconds when a connection attempt fails.
+            if old == .connecting && new == .reconnecting && dropWait != nil { return }
             dropWait?.cancel()
             dropWait = Task {
-                try? await Task.sleep(for: .seconds(5))
-                guard !Task.isCancelled, store.connection == .reconnecting,
-                      wasLive || !store.sessions.isEmpty else { return }
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                dropWait = nil
+                guard !Task.isCancelled,
+                      store.connection == .reconnecting || store.connection == .connecting,
+                      wasLive || !store.sessions.isEmpty || !store.usage.isEmpty else { return }
                 announcedDrop = true
                 AccessibilityNotification.Announcement(
                     wasLive ? "Board connection lost. Reconnecting." : "Can't reach the board. Retrying."
@@ -1815,18 +1860,22 @@ struct BoardView: View {
             }
         case (_, .live):
             dropWait?.cancel()
+            dropWait = nil
             if announcedDrop {
                 announcedDrop = false
                 AccessibilityNotification.Announcement("Board reconnected.").post()
             }
         case (_, .boardGone):
             dropWait?.cancel()
+            dropWait = nil
             announcedDrop = false
             AccessibilityNotification.Announcement("This board no longer exists.").post()
         default:
             // To the background, or a first connect: nothing to say, and a
             // drop not yet said never will be.
             dropWait?.cancel()
+            dropWait = nil
+            if new == .demo { announcedDrop = false }
         }
     }
 
@@ -1988,6 +2037,66 @@ extension Logger {
     static let blocks = Logger(subsystem: Bundle.main.bundleIdentifier ?? "AgStatus", category: "blocks")
 }
 #endif
+
+/// The alert is owned by the board. A swiped or long-pressed row can
+/// disappear or be recycled without dismissing the user's decision.
+private struct SessionRemovalPresenter: ViewModifier {
+    @Environment(SessionStore.self) private var store
+
+    func body(content: Content) -> some View {
+        let request = store.removalQueue.first
+        let presented = Binding<SessionStore.Removal?>(
+            get: { store.removalQueue.first },
+            set: { value in
+                if value == nil, let request { store.closeRemoval(request) }
+            }
+        )
+        return content.alert(item: presented) { item in
+            let message = store.isDemo
+                ? "This removes “\(item.name)” from the sample board. Your real sessions won’t change."
+                : "This removes “\(item.name)” and its history from the board and cancels pending commands. The agent will keep running."
+            return Alert(
+                title: Text(item.retry ? "Couldn’t remove session" : "Remove session and history?"),
+                message: Text(message),
+                primaryButton: .cancel(),
+                secondaryButton: .destructive(Text(item.retry ? "Retry" : "Remove")) {
+                    Task { await store.confirmRemoval(item) }
+                }
+            )
+        }
+    }
+}
+
+private struct ReconnectNotice: View {
+    let lastUpdate: Date?
+
+    var body: some View {
+        let last = lastUpdate.map { "Last update \($0.formatted(date: Calendar.current.isDateInToday($0) ? .omitted : .abbreviated, time: .shortened))" }
+        return ViewThatFits(in: .horizontal) {
+            if let last {
+                notice("Reconnecting · Updates paused · \(last)")
+                notice("Reconnecting · \(last)")
+            }
+            notice("Reconnecting · Updates paused")
+            Text("Reconnecting")
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.subheadline.weight(.medium))
+        .foregroundStyle(Theme.limitWarn)
+        .padding(.horizontal, Theme.Space.sm)
+        .padding(.vertical, Theme.Space.xs)
+        .frame(maxWidth: .infinity, minHeight: 40)
+        .background(Theme.limitWarn.opacity(0.08))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Reconnecting. Updates paused.")
+        .accessibilityValue(last ?? "")
+    }
+
+    private func notice(_ text: String) -> some View {
+        Label(text, systemImage: "wifi.slash")
+            .fixedSize(horizontal: true, vertical: false)
+    }
+}
 
 /// The toolbar's leading item: the DEMO badge, or the connection lamp.
 ///
@@ -2704,13 +2813,8 @@ private struct NeedsYouBar: View {
         // does. Not .updatesFrequently: a new block is said aloud on its own
         // (`BoardView.announceBlocks`).
         .accessibilityLabel(face.spoken)
-        .accessibilityHint("Shows that session")
-        // Voice Control: "Show blocked", or "Tap Blocked". The label is a
-        // sentence whose count and name move while it is being said. And the
-        // verb the bar shows, so that "Tap Show", or "Tap Next" once it has
-        // been pressed, reaches it: its name holds the word a reader sees on
-        // it (WCAG 2.5.3), as the web's does.
-        .accessibilityInputLabels(["Show blocked", "Blocked", verbWord])
+        .accessibilityHint("Jumps to this session on the board")
+        .accessibilityInputLabels([verbWord, "Show blocked", "Blocked", face.next ? "Next" : "Show"])
         // The words change in place, never cross-faded into the next ones.
         .transaction(value: face) { $0.animation = nil }
     }
@@ -2815,15 +2919,19 @@ private struct NeedsYouBar: View {
 
     /// What a press does: brings the card it names, or after a press the
     /// next blocked one.
-    private var verbWord: String { face.next ? "Next" : "Show" }
+    private var verbWord: String { face.next ? "Show next" : "Show session" }
 
     /// The verb as drawn: a word, in the secondary ink, at the far end.
     private var verb: some View {
-        Text(verbWord)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(Theme.textSecondary)
-            .lineLimit(1)
-            .fixedSize()
+        // At the largest sizes leave the count and the session their
+        // full size. The short verb is only a fallback on narrow screens.
+        ViewThatFits(in: .horizontal) {
+            Text(verbWord).fixedSize()
+            Text(face.next ? "Next" : "Show").fixedSize()
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(Theme.textPrimary)
+        .lineLimit(1)
     }
 }
 

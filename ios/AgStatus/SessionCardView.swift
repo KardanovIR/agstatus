@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// One agent session, readable at arm's length: big name, colored status,
-/// last message, and how fresh it all is. A session that reports where it
-/// runs also gets a footer with the "Bring to front" control.
+/// last message, and how fresh it all is. Blocked sessions give their
+/// remote action a separate line so it can name the destination.
 struct SessionCardView: View {
     @Environment(SessionStore.self) private var store
     @Environment(\.openSession) private var openSession
@@ -78,6 +78,14 @@ struct SessionCardView: View {
             // Measured again only when it changes (`MeasuredOnce`).
             MeasuredOnce { card(now: context.date) }
         }
+        .disabled(store.removing[session.id] != nil)
+        .overlay {
+            if store.removing[session.id] != nil {
+                ProgressView("Removing…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Theme.card.opacity(0.92), in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
+            }
+        }
         // What the system lifts for the menu is the card's own rounded shape,
         // not the rectangle around it: against a dimmed board, square corners
         // on a rounded card show the ground through at all four.
@@ -87,10 +95,7 @@ struct SessionCardView: View {
         // so the half-minute tick that refreshes the timestamp does not rebuild
         // a menu somebody has open.
         //
-        // It used to exist only on a card with a machine, holding the one item
-        // below. Every card has it now because Dismiss lives here: on a wide
-        // board the cards stand in columns, a column is not a List, and only a
-        // List can be swiped. The phone's list keeps its swipe as well.
+        // Long press is the route to removal on boards without a swipe.
         .contextMenu {
             if let host = session.host {
                 // The focus control is explicit — the card tap stays history —
@@ -98,25 +103,22 @@ struct SessionCardView: View {
                 focusMenuItem(host)
             }
             Button(role: .destructive) {
-                Task { await store.dismiss(session) }
+                store.requestRemoval(session)
             } label: {
-                // A plain x. The swipe's filled disc is left to the blocked
-                // mark, which a held card may be showing right above it.
-                Label("Dismiss", systemImage: "xmark")
+                Label("Remove…", systemImage: "trash")
             }
         }
     }
 
     private func card(now: Date) -> some View {
         let stale = isStale(at: now)
+        let blocked = display == .blocked
+        let edge = blocked ? Theme.cardEdge(for: display) : Theme.cardBorder
         return VStack(alignment: .leading, spacing: 0) {
-            if stacked {
-                // One thing to a line: the status, the text, the control
-                // (`stacked`). The status is the first line of the content
-                // column here (`content`), inside the card's element, so a
-                // finger on it hears the card. A card changes arrangement only
-                // when the text size or the board's width changes, never with
-                // its content.
+            if blocked {
+                // Both the request and its action can use the full card width.
+                content(now: now, stale: stale)
+            } else if stacked {
                 VStack(alignment: .leading, spacing: Theme.Space.xs) {
                     content(now: now, stale: stale)
                     if session.host != nil {
@@ -158,11 +160,16 @@ struct SessionCardView: View {
             //
             // A card with no subagents has no block, and is today's card.
             if let subtasks = session.subtasks {
-                SubtaskBlock(session: session, subtasks: subtasks, rule: Theme.cardEdge(for: display, stale: stale),
+                SubtaskBlock(session: session, subtasks: subtasks, rule: edge,
                              stacked: stacked)
                 metaLine(now: now, stale: stale)
                     .padding(.top, Theme.Space.xxs)
                     .accessibilityHidden(true)
+            }
+
+            if blocked && session.host != nil {
+                FocusControl(session: session)
+                    .padding(.top, Theme.Space.xs)
             }
 
             // The outcome line: "Brought to front", or why the control is
@@ -175,38 +182,19 @@ struct SessionCardView: View {
         .padding(.horizontal, Theme.Space.sm)
         .padding(.vertical, Theme.Space.xs)
         .frame(maxWidth: .infinity, alignment: .leading)
-        // The whole surface carries the state, so the board can be sorted by
-        // colour before a word is read. This replaces a 4pt coloured stripe
-        // down the leading edge: that pattern is the most overused device in
-        // dashboard UI and never reads as intentional, whatever colour or
-        // corner radius it is given. A large tinted area also reads from much
-        // further away than a 4pt sliver.
-        //
-        // Except on a stale card, which is drawn untinted, on the plain card
-        // and its plain edge: the board can no longer vouch for the state the
-        // tint would claim (Theme.cardSurface).
+        // Every card keeps a state glyph and word. Reserve the tinted
+        // surface and edge for the work that needs a response.
         .background(
             RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
-                .fill(Theme.cardSurface(for: display, stale: stale))
+                .fill(blocked ? Theme.cardSurface(for: display) : Theme.card)
         )
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
-                .strokeBorder(Theme.cardEdge(for: display, stale: stale))
+                .strokeBorder(edge)
         )
-        // No glow. A lit halo is the trading-terminal tell, and it is exactly
-        // wrong in a dark room at 1am — which is when this board is read.
-        //
-        // And nothing dims. A stale card was drawn whole at 0.62 opacity,
-        // which took its message to 3.4:1 and its meta line to 2.6:1, under
-        // WCAG AA on the card most worth a closer look, and told VoiceOver
-        // nothing. It keeps every word at full strength now and says what it
-        // is three other ways: the untinted surface, a "?" where its state's
-        // glyph was, and "no update for 14m" where its time was. `done` was
-        // once dimmed too, from when it meant "finished, nothing to see"; it
-        // means the agent is waiting on YOU, the state the board most needs
-        // to surface.
-        //
+        // A stale card stays legible at full strength. The question
+        // mark and the “no update” time explain its state.
         // Crossing into stale is the board's own clock passing a line, not
         // news from the agent, so it is drawn and never animated: whatever
         // animation the update arrived in is dropped.
@@ -241,7 +229,7 @@ struct SessionCardView: View {
             if stacked {
                 statusBadge(stale: stale)
             }
-            nameAndMessage
+            nameAndMessage(stale: stale)
                 // The height its width needs, whatever height it is offered.
                 // A card with a status line under it ("MacBook is offline")
                 // stacks two children that can each give up a line, and the
@@ -315,13 +303,12 @@ struct SessionCardView: View {
                         }
                     }
                 }
-                // The long-press menu is not something VoiceOver's rotor offers,
-                // so where there is no swipe to stand in for it, Dismiss is an
-                // action in its own right. In the list the swipe already puts one
-                // there, and a second would read "Dismiss, Dismiss".
+                // List swipes already provide this VoiceOver action.
                 if !swipesToDismiss {
-                    Button("Dismiss") {
-                        Task { await store.dismiss(session) }
+                    Button(role: .destructive) {
+                        store.requestRemoval(session)
+                    } label: {
+                        Label("Remove…", systemImage: "trash")
                     }
                 }
             }
@@ -560,46 +547,35 @@ struct SessionCardView: View {
             .fixedSize()
     }
 
-    /// The name, and under it what the session last said.
-    ///
-    /// The name owns the top line by itself. It used to share the row with
-    /// the status badge, pushing it right with a layout priority so a long
-    /// name would not be the thing that truncates — the name is how you know
-    /// WHICH card this is. With the badge in the rail that contest is gone:
-    /// the name simply gets the width.
-    ///
-    /// And, when one line is not enough, a second. Names used to be folder
-    /// names, some twenty characters, and one line held them; now a Claude
-    /// session is named by its title, three to eight words, and one line cut
-    /// "Fix listener reinstall leaving Focus stopped" to "Fix listener
-    /// reinstall leaving…" — the words that say which session it is were the
-    /// ones that went. A worktree slug lost its suffix the same way, so two
-    /// sibling worktrees read as the same name. Two lines keep both: the
-    /// title whole, the slug broken at a hyphen.
-    ///
-    /// The message gives a line back. A card whose name takes two lines keeps
-    /// one line of message, so where the message would have run to two the
-    /// card grows by about 6pt (a 24pt line of name for an 18pt line of
-    /// message) rather than by a whole line — the cards have been shortened
-    /// twice on the owner's ask, and a card that grew by a line for every
-    /// title would undo that. A short message was one line anyway, and there
-    /// the second line of name is simply added.
-    ///
-    /// Decided by fit, not by counting characters. The first candidate fits
-    /// only when the name fits on one line: its message proposes no width of
-    /// its own to ViewThatFits (an ideal width of zero), so the name alone is
-    /// what is measured. Laid out, the message takes the full width and wraps
-    /// to its two lines as before.
-    ///
-    /// At an accessibility size the name is never cut, and the message takes
-    /// up to four lines; the rest is one tap away. There two lines of name held
-    /// 23 characters of a 44-character title at AX4 on a 375pt phone, and the
-    /// trade left the message one line: "Approve: …" on the blocked card whose
-    /// message is the reason it needs you. A phone pins no heads at those
-    /// sizes, so the list has the height.
+    /// On routine cards ViewThatFits trades a line of message for a
+    /// second line of title. A blocked prompt gets the space it needs.
     @ViewBuilder
-    private var nameAndMessage: some View {
-        if typeSize.isAccessibilitySize {
+    private func nameAndMessage(stale: Bool) -> some View {
+        if display == .blocked {
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
+                    name(lines: typeSize.isAccessibilitySize ? nil : 2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if !stacked {
+                        statusBadge(stale: stale)
+                            .fixedSize()
+                    }
+                }
+                if let request = approvalDetail {
+                    VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                        Text("Waiting for approval")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Theme.textPrimary)
+                        Text(verbatim: request)
+                            .font(.system(.footnote, design: .monospaced))
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    .lineLimit(nil)
+                } else if !session.message.isEmpty {
+                    message(lines: nil)
+                }
+            }
+        } else if typeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 name(lines: nil)
                 if !session.message.isEmpty { message(lines: 4) }
@@ -621,11 +597,26 @@ struct SessionCardView: View {
         }
     }
 
+    // A blocked agent can also be asking a question. Split only explicit
+    // approval requests, keeping the agent's reported detail verbatim.
+    private var approvalDetail: String? {
+        let prefix = "Approve: "
+        guard display == .blocked, session.message.hasPrefix(prefix) else { return nil }
+        let detail = session.message.dropFirst(prefix.count)
+        return detail.isEmpty ? nil : String(detail)
+    }
+
     private func name(lines: Int?) -> some View {
-        Text(session.name)
-            .font(.title3.weight(.semibold))
-            .foregroundStyle(Theme.textPrimary)
-            .lineLimit(lines)
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xxs) {
+            Text(session.name)
+                .font(display == .blocked ? .title3.weight(.semibold) : .headline)
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(lines)
+            Image(systemName: "chevron.forward")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(Theme.textTertiary)
+                .accessibilityHidden(true)
+        }
     }
 
     private func message(lines: Int?) -> some View {
@@ -818,16 +809,6 @@ struct SessionCardView: View {
         Task { await store.sendCommand(type, for: session) }
     }
 
-    // MARK: - Status badge
-
-    // The pulsing badge that used to live here is gone. It looped forever on
-    // every active card, which is ambient animation: it reported nothing, it
-    // never stopped, and on a board left open all day it cost battery to say
-    // the same thing continuously. Motion on this board now means something
-    // changed. The state is carried by the icon, the word and the card's own
-    // tint instead — and on a stale card, which keeps only the word, by the
-    // "?" and the untinted surface (`statusBadge`).
-
     // MARK: - Time
 
     static func relativeTime(from date: Date, to now: Date) -> String {
@@ -912,7 +893,9 @@ struct SessionCardView: View {
         if stale {
             reading += ", no update for \(Self.spokenAge(of: session.updatedDate, at: now))"
         }
-        if !session.message.isEmpty {
+        if let request = approvalDetail {
+            reading += ". Waiting for approval. \(request)"
+        } else if !session.message.isEmpty {
             reading += ". \(session.message)"
         }
         return reading
@@ -932,23 +915,16 @@ private extension AccessibilityCustomContentKey {
 
 // MARK: - Focus
 
-/// The card's one control, living in the rail beneath the status badge — or,
-/// on a card stacked at an accessibility size, on a line of its own under the
-/// text, where it does add a 44pt line.
-///
-/// Split out of the old FocusRow, a full-width footer behind a divider: cards
-/// WITH a control stood visibly taller than cards without one, which made the
-/// board look ragged. In the rail it costs no height at all, because the rail
-/// is the shorter of the card's two columns and the content sets the height.
-///
-/// "Focus" rather than "Bring to front". The long label is the better sentence
-/// but it is ~155pt wide, and in a rail that width comes straight out of the
-/// name and the message — the two things you actually read. The verb alone
-/// carries it, and the full phrasing survives in the accessibility label and
-/// the context menu, where width is free.
+/// The same action in the compact rail or, when blocked, across the card
+/// with the computer name. Both layouts share command and outcome handling.
 private struct FocusControl: View {
     @Environment(SessionStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var typeSize
     let session: Session
+
+    private var fullWidth: Bool { session.displayStatus == .blocked }
+    private var target: String { host.map { store.machineLabel(for: $0) } ?? "computer" }
+    private var title: String { "Bring to front on \(target)" }
 
     private var host: Host? { session.host }
     private var online: Bool { host.map { store.isMachineOnline($0.machine.id) } ?? false }
@@ -978,25 +954,22 @@ private struct FocusControl: View {
                 .accessibilityLabel("Resume")
             }
             Button { send(.focus) } label: {
-                HStack(spacing: Theme.Space.xxs) {
-                    Image(systemName: "macwindow.on.rectangle")
-                    Text("Focus")
+                if fullWidth && typeSize.isAccessibilitySize {
+                    Text("Bring to front\non \(target)")
+                } else {
+                    HStack(spacing: Theme.Space.xxs) {
+                        Image(systemName: "macwindow.on.rectangle")
+                        Text(fullWidth ? title : "Focus")
+                    }
                 }
             }
-            .buttonStyle(FocusButtonStyle())
+            .buttonStyle(FocusButtonStyle(fullWidth: fullWidth))
             .disabled(!online)
-            // Starts with the word on the button (WCAG 2.5.3, label in name):
-            // Voice Control's "Tap Focus" finds it, and a sighted VoiceOver
-            // user hears what they see. The sentence after it says what the
-            // word does.
-            .accessibilityLabel(
-                online && host != nil
-                    ? "Focus, bring to front on \(store.machineLabel(for: host!))"
-                    : "Focus, bring to front"
-            )
-            .accessibilityInputLabels(["Focus", "Bring to front"])
+            .accessibilityLabel(fullWidth ? title : "Focus, bring to front on \(target)")
+            .accessibilityInputLabels(fullWidth ? [title, "Bring to front", "Focus"] : ["Focus", "Bring to front"])
+            .accessibilityHint(fullWidth ? "Raises the window. Respond on the computer." : "")
         }
-        .fixedSize()
+        .fixedSize(horizontal: !fullWidth, vertical: true)
     }
 
     private func send(_ type: CommandType) {
@@ -1144,20 +1117,23 @@ private struct FocusStatusLine: View {
 /// window: a mis-tap is not free.
 private struct FocusButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    var fullWidth = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.subheadline.weight(.semibold))
-            .lineLimit(1)
+            .lineLimit(fullWidth ? nil : 1)
+            .multilineTextAlignment(.center)
             .foregroundStyle(isEnabled ? Theme.textPrimary : Theme.textTertiary)
             // 12 rather than 16: every point of the rail's width is a point
             // taken off the name and the message beside it. The 44pt height is
             // what makes this a comfortable target, not the side padding.
             .padding(.horizontal, Theme.Space.sm)
-            .frame(minHeight: 44)
+            .padding(.vertical, fullWidth ? Theme.Space.xs : 0)
+            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: 44)
             .background(
                 RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-                    .fill(configuration.isPressed ? Theme.cardBorder : Theme.raised)
+                    .fill(configuration.isPressed ? Theme.cardBorder : (fullWidth ? Theme.textPrimary.opacity(0.09) : Theme.raised))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
@@ -1227,7 +1203,7 @@ private struct CardIsColumnWideKey: EnvironmentKey {
 /// Whether the container a card sits in lets it be swiped away.
 ///
 /// Only the phone's List does. The card asks so that it can offer VoiceOver a
-/// Dismiss action exactly where the swipe is not already offering one.
+/// removal action exactly where the swipe is not already offering one.
 private struct CardsSwipeToDismissKey: EnvironmentKey {
     static let defaultValue = false
 }
@@ -1262,7 +1238,9 @@ struct SessionHistoryView: View {
     var subtaskId: String? = nil
 
     @State private var events: [HistoryEvent] = []
-    @State private var loaded = false
+    @State private var lastUpdated: Date?
+    @State private var failure: String?
+    private var loaded: Bool { lastUpdated != nil || failure != nil }
     /// How many answers have been asked for, and which of them is on screen
     /// (`load`).
     @State private var asked = 0
@@ -1310,7 +1288,7 @@ struct SessionHistoryView: View {
                 // to show. With subagents running, an empty or failed history
                 // is the timeline's business alone, and the section above it
                 // is painted from the live session whatever the fetch did.
-                if events.isEmpty && loaded && session?.subtasks == nil {
+                if events.isEmpty && lastUpdated != nil && failure == nil && session?.subtasks == nil {
                     emptyState
                 } else {
                     timeline(wide: geo.size.width - 2 * Theme.Space.md >= wideFrom)
@@ -1351,11 +1329,12 @@ struct SessionHistoryView: View {
             if let session {
                 events = DemoData.history(for: session)
             }
-            loaded = true
+            lastUpdated = Date()
+            failure = nil
             return
         }
         guard let board = store.board else {
-            loaded = true
+            failure = "Session history is unavailable."
             return
         }
         asked += 1
@@ -1364,13 +1343,24 @@ struct SessionHistoryView: View {
         // faster than one round trip — parallel tool calls, a slow tunnel —
         // would cancel every request before its answer came, and the screen
         // would stay blank for as long as the burst lasted.
-        let fetched = await Task { try? await AgStatusAPI.history(of: sessionId, for: board) }.value
-        // An answer older than the one on screen is dropped, never laid over
-        // it. The pull to refresh is ordered the same way.
-        guard answer > shown else { return }
+        let result = await Task { try await AgStatusAPI.history(of: sessionId, for: board) }.result
+        // Newer responses win, including failed refreshes. Never discard the
+        // last successful timeline for the sake of an error or a removed row.
+        guard answer > shown, store.board == board, !store.isDemo else { return }
         shown = answer
-        if let fetched { events = fetched }
-        loaded = true
+        switch result {
+        case .success(let fetched):
+            if session == nil && !events.isEmpty && fetched.isEmpty { return }
+            events = fetched
+            lastUpdated = Date()
+            failure = nil
+        case .failure(let error):
+            if error as? APIError == .boardNotFound {
+                failure = "Session history is unavailable on this server."
+            } else {
+                failure = lastUpdated == nil ? "Couldn’t load session history." : "Couldn’t refresh session history."
+            }
+        }
     }
 
     // MARK: Timeline
@@ -1386,6 +1376,17 @@ struct SessionHistoryView: View {
                 }
                 if let subtasks = session?.subtasks {
                     subtaskSection(subtasks, wide: wide)
+                }
+                if let failure {
+                    HistoryLoadNotice(message: failure, lastUpdated: lastUpdated,
+                                      loading: asked > shown, retry: load)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else if !loaded {
+                    ProgressView("Loading history…")
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
                 ForEach(Array(events.enumerated()), id: \.element.id) { index, event in
                     HistoryRow(
@@ -1456,7 +1457,7 @@ struct SessionHistoryView: View {
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 6, trailing: 16))
-        if events.isEmpty && loaded {
+        if events.isEmpty && loaded && failure == nil {
             emptyState
                 .frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)

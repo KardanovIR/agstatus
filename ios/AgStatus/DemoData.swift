@@ -777,6 +777,8 @@ enum DemoData {
     ///                           cannot race a status change)
     ///   AGSTATUS_BOARD_WIDTH    <points> (BoardView: clamps the board, so a
     ///                           full-screen iPad can stand in for Split View)
+    ///   AGSTATUS_OPEN_SHEET    remove (show the first blocked demo card's
+    ///                           confirmation without sending any request)
     ///   AGSTATUS_DEMO_CONNECTION live | connecting | idle | gone (BoardView:
     ///                           the toolbar's connection lamp, in that
     ///                           state, where the DEMO badge would be;
@@ -2129,6 +2131,30 @@ enum DemoData {
         }
     }
 
+    /// The chart, the project shares and their spoken values all use the
+    /// same UTC range. A missing day and a reported zero are distinct.
+    static func verifyUsagePresentation() {
+        let days = UsageHistory.dayRange(4)
+        let history = UsageHistory(days: 4, history: [], projects: [
+            UsageProjectDay(source: "claude", project: "a", day: days[1], tokens: 0),
+            UsageProjectDay(source: "claude", project: "a", day: days[2], tokens: 48),
+            UsageProjectDay(source: "claude", project: "b", day: days[2], tokens: 35),
+            UsageProjectDay(source: "claude", project: "c", day: days[2], tokens: 17),
+            UsageProjectDay(source: "claude", project: "a", day: "1999-01-01", tokens: 8),
+            UsageProjectDay(source: "codex", project: "a", day: days[2], tokens: 100)
+        ])
+        let detail = UsageDetailData(history: history, source: "claude")
+        assert(detail.totalTokens == 100 && detail.projects.count == 3)
+        assert(detail.share(of: detail.projects[0]) == 0.48, "share uses the total, not the leading project")
+        assert(detail.tokensPerDay.contains(nil) && detail.tokensPerDay.contains(0))
+        assert(UsageDetailData.windowLabel(id: "week_fable", reported: nil) == "Weekly (Fable)")
+        assert(UsageDetailData.windowLabel(id: "week", reported: "All models") == "All models")
+        let decoder = JSONDecoder()
+        let empty = Data(#"{"days":30,"history":[],"projects":[]}"#.utf8)
+        assert((try? decoder.decode(UsageHistory.self, from: empty)) == .empty)
+        assert((try? decoder.decode(UsageHistory.self, from: Data("{}".utf8))) == nil)
+    }
+
     /// Pairing, checked alongside the decoders above when demo mode starts in
     /// a debug build. The pair command is the one string this app tells the
     /// user to paste into a terminal, and three things keep it to the words
@@ -2184,7 +2210,14 @@ enum DemoData {
         let installer = "curl -fsSL https://agstatus.online/install.sh | sh -s -- "
         assert(code.command(for: Board(baseURL: Board.defaultServer, token: token))
                == installer + "--code 'ABCD-EFGH'", "default server: no --url")
+        let windows = "& ([scriptblock]::Create((irm https://agstatus.online/install.ps1))) -Code "
+        let standard = Board(baseURL: Board.defaultServer, token: token)
+        assert(code.powerShellCommand(for: standard) == windows + "'ABCD-EFGH'")
+        assert(PairCode(code: "a'b", expiresInSeconds: 1).powerShellCommand(for: standard)
+               == windows + "'a''b'", "PowerShell literal quote")
         if let selfHosted = board("https://board.example:8443/w/\(token)") {
+            assert(code.powerShellCommand(for: selfHosted)
+                   == windows + "'ABCD-EFGH' -Url 'https://board.example:8443'")
             assert(code.command(for: selfHosted)
                    == installer + "--code 'ABCD-EFGH' --url 'https://board.example:8443'", "self-hosted")
         } else {

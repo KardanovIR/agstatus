@@ -120,9 +120,8 @@ enum AgStatusAPI {
 
     /// Recorded plan-limit history and per-project token totals for the whole
     /// board, covering the last `days` UTC days. Both arrays span every source;
-    /// the caller filters to the one it shows. The endpoint is new, so older
-    /// servers 404 (surfacing as `.boardNotFound`) — callers show an empty
-    /// screen rather than treating that as a missing board.
+    /// the caller filters to the one it shows. A 404 here can mean the
+    /// server does not offer usage history. It says nothing about the board.
     static func usageHistory(days: Int, for board: Board) async throws -> UsageHistory {
         let path = board.boardURL
             .appendingPathComponent("api")
@@ -131,12 +130,12 @@ enum AgStatusAPI {
         var components = URLComponents(url: path, resolvingAgainstBaseURL: false)
         components?.queryItems = [URLQueryItem(name: "days", value: String(days))]
         let data = try await send("GET", components?.url ?? path)
-        return (try? decode(UsageHistory.self, from: data))
-            ?? UsageHistory(days: days, history: [], projects: [])
+        // Require the history envelope, while keeping each row's tolerant
+        // decoding. A proxy's HTML or a JSON error must not clear a good chart.
+        return try decode(UsageHistory.self, from: data)
     }
 
-    /// A session's timeline, newest first. Older servers without the
-    /// endpoint just yield an empty history.
+    /// A valid empty timeline and an unavailable endpoint are different states.
     static func history(of sessionId: String, for board: Board) async throws -> [HistoryEvent] {
         let url = board.boardURL
             .appendingPathComponent("api")
@@ -144,7 +143,7 @@ enum AgStatusAPI {
             .appendingPathComponent(sessionId)
             .appendingPathComponent("history")
         let data = try await send("GET", url)
-        return (try? decode([HistoryEvent].self, from: data)) ?? []
+        return try decode([HistoryEvent].self, from: data)
     }
 
     /// `GET <base>/api/machines` — the Focus listeners online right now, the

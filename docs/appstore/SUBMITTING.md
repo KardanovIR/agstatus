@@ -3,9 +3,7 @@
 The mechanical parts are scripted; the parts that need a human are the
 metadata and the review notes. This is the order that works.
 
-Written while preparing **1.3.0 (build 4)** and last brought up to date for
-**1.7.0 (build 9)**. Where an example needs a version it uses one of those two;
-everything else is reusable.
+The current iOS release candidate is **1.8.0 (build 10)**.
 
 ## 0. Before you start
 
@@ -24,9 +22,9 @@ one counter across versions and moves it once per uploaded build: 1.2.0
 shipped as build 3, 1.3.0 as 4, and 1.5.0 as 6 (5 was 1.4.x, which never
 reached the store). 1.6.2 and 1.6.5 were each staged as 7 and never uploaded.
 1.7.0's build 8 was uploaded with the project names down the sections' sides,
-which were taken out before review, so 1.7.0 goes to review as 9.
-`MARKETING_VERSION` is the repo release the build is cut from, so it skips the
-releases that left the app alone.
+which were taken out before review. Build 9 followed for 1.7.0.
+The iOS redesign uses 1.8.0 (build 10). The CLI and server keep their own
+version for this iOS-only release.
 
 These are already correct and need no thought each release:
 
@@ -108,10 +106,10 @@ the version's **Build** section.
 ## 3. Fill in the version in App Store Connect
 
 Create the new version (**+ Version or Platform** → the `MARKETING_VERSION` in
-`ios/AgStatus.xcodeproj/project.pbxproj`, currently `1.7.0`), then:
+`ios/AgStatus.xcodeproj/project.pbxproj`, currently `1.8.0`), then:
 
 - **What's New** — required for every update. Each version's copy is in
-  `listing-<version>.md` beside this file (`listing-1.7.0.md` now). Do not
+  `listing-<version>.md` beside this file (`listing-1.8.0.md` now). Do not
   reuse the Play text: the Android app has never been published, so its
   what's-new is written for a first release and covers different ground.
 - **Screenshots** — upload the refreshed sets, iPhone and iPad. The first image
@@ -119,12 +117,10 @@ Create the new version (**+ Version or Platform** → the `MARKETING_VERSION` in
 - **Build** — select the build you just uploaded.
 - **App Review Information → Notes** — see below.
 
-Nothing else needs revisiting for a feature release: the description, keywords,
-category, age rating, and the privacy answers all carry over. The exception for
-1.7.0 is the description: the board it describes changed again, and it gains
-the subagent rows; `listing-1.7.0.md` says what to paste. The privacy answers
-in particular stay correct — the app only ever *reads* a board, and anything new
-it displays is reported by the hook on the user's own machine.
+For 1.8.0, use the updated description in [listing-1.8.0.md](listing-1.8.0.md).
+It describes the new setup, blocked sessions, and separate usage charts.
+Check the keywords, category, age rating and privacy answers carried over from
+the previous version.
 
 ## 4. Review notes
 
@@ -142,7 +138,7 @@ Mac) — it explains that
 
 Two ways for a reviewer to see a populated app, and both should be offered:
 
-1. **Demo mode** — "Try the demo" on the welcome screen. No network, no setup.
+1. **Demo mode** — “Explore a demo board” on the welcome screen. No network, no setup.
    This now covers the new usage screen too: history and per-project rows are
    synthesised locally, so the whole feature is reachable offline.
 2. **The demo board QR** — `appreview-board-qr.png` in the private folder,

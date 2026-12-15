@@ -243,6 +243,15 @@ struct AgentHead: View {
                 }
             }
             Spacer(minLength: 0)
+            // Make the route to history visible without displacing the name.
+            ViewThatFits(in: .horizontal) {
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Theme.textTertiary)
+                    .padding(.leading, Theme.Space.xxs)
+                    .fixedSize()
+                FitsAsNothing()
+            }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

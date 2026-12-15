@@ -2,11 +2,8 @@
 //  UsageDetailView.swift
 //  AgStatus
 //
-//  One agent's last 30 days: the tokens it spent each day (bars) with the
-//  plan-limit readings recorded over them (lines), and where those tokens
-//  went. Two different units share one time axis on purpose — the bars come
-//  from the agent's own local logs, the lines are the account-wide plan limit
-//  the board has been watching — so the screen says so at the bottom.
+//  One agent's last 30 days. Local token counts and account-wide plan
+//  usage get separate charts on the same UTC day grid.
 //
 //  The chart is drawn by hand in a Canvas: the Charts framework would raise
 //  the deployment target for one screen.
@@ -31,13 +28,9 @@ struct UsageDetailView: View {
     let source: String
 
     @State private var detail = UsageDetailData(history: .empty, source: "")
-    /// What the board calls each of this agent's windows ("Weekly (all
-    /// models)"), which is what VoiceOver says for them on the board too. A
-    /// window the board no longer reports keeps its id, as the legend does.
-    /// Taken at each load rather than read in `body`, where every usage
-    /// report the board receives would draw the screen again.
-    @State private var windowNames: [String: String] = [:]
-    @State private var loaded = false
+    @State private var lastUpdated: Date?
+    @State private var failure: String?
+    @State private var loading = false
 
     private var name: String {
         UsageInfo.displayName(for: source)
@@ -45,7 +38,7 @@ struct UsageDetailView: View {
 
     var body: some View {
         Group {
-            if loaded {
+            if lastUpdated != nil || failure != nil {
                 content
             } else {
                 loadingState
@@ -63,11 +56,20 @@ struct UsageDetailView: View {
         ScrollViewReader { scroller in
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    tokensCard
-                    projectsCard
-                        .id(Section.projects)
-                    note
-                        .id(Section.note)
+                    if let failure {
+                        HistoryLoadNotice(message: failure, lastUpdated: lastUpdated,
+                                          loading: loading, retry: load)
+                    }
+                    if lastUpdated != nil {
+                        tokensCard
+                        limitsCard
+                        if detail.totalTokens > 0 {
+                            projectsCard
+                                .id(Section.projects)
+                        }
+                        note
+                            .id(Section.note)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
@@ -103,25 +105,39 @@ struct UsageDetailView: View {
             .tint(Theme.textSecondary)
     }
 
-    /// Demo mode never touches the network. A real board may be talking to a
-    /// server old enough to have no history endpoint at all: that 404 (like any
-    /// other failure) leaves an empty screen rather than an error.
+    /// Replace readings, legend and timestamp together, only on success.
+    /// Pull-to-refresh and Retry share the same request.
     private func load() async {
+        guard !loading else { return }
+        loading = true
+        defer { loading = false }
+
+        let board = store.board
         let windows = store.usage.first { $0.source == source }?.windows ?? []
-        windowNames = Dictionary(windows.map { ($0.id, $0.label) }, uniquingKeysWith: { first, _ in first })
-        if store.isDemo {
-            detail = UsageDetailData(history: DemoData.usageHistory(), source: source)
-            loaded = true
-            return
+        do {
+            let history: UsageHistory
+            if store.isDemo {
+                history = DemoData.usageHistory()
+            } else if let board {
+                history = try await AgStatusAPI.usageHistory(days: UsageHistory.defaultDays, for: board)
+            } else {
+                throw APIError.unreachable
+            }
+            guard !Task.isCancelled, board == store.board else { return }
+            detail = UsageDetailData(history: history, source: source, windows: windows)
+            lastUpdated = Date()
+            failure = nil
+        } catch {
+            guard !Task.isCancelled, board == store.board else { return }
+            switch error as? APIError {
+            case .boardNotFound:
+                failure = "Usage history is unavailable on this server."
+            case .rateLimited:
+                failure = "Too many requests. Try again in a minute."
+            default:
+                failure = lastUpdated == nil ? "Couldn’t load usage history." : "Couldn’t refresh usage history."
+            }
         }
-        guard let board = store.board else {
-            loaded = true
-            return
-        }
-        let fetched = (try? await AgStatusAPI.usageHistory(days: UsageHistory.defaultDays,
-                                                           for: board)) ?? .empty
-        detail = UsageDetailData(history: fetched, source: source)
-        loaded = true
     }
 
     /// A card's title: small capitals over what it holds, and a heading for
@@ -135,116 +151,91 @@ struct UsageDetailView: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    // MARK: Tokens per day
+    // MARK: Usage over time
 
     private var tokensCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    tokensHeader
-                    Spacer(minLength: 10)
-                    legend
+            if detail.projects.isEmpty {
+                sectionTitle("Daily tokens")
+                Text("No token data reported yet.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.textSecondary)
+            } else {
+                // Give the total its own line before either label truncates.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        sectionTitle("Daily tokens")
+                        Spacer(minLength: 0)
+                        tokensTotal
+                    }
+                    .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        sectionTitle("Daily tokens")
+                        tokensTotal
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    tokensHeader
-                    legend
+                if detail.totalTokens > 0 {
+                    UsageChart(detail: detail, name: name, measure: .tokens)
+                        .dynamicTypeSize(...UsageChart.largestTextSize)
                 }
             }
-            UsageChart(detail: detail, name: name, windowNames: windowNames)
-                .dynamicTypeSize(...UsageChart.largestTextSize)
         }
         .usageCard()
     }
 
-    /// The title and the total on one line where they fit. The total is a
-    /// number and is never cut: at AX2 on a 375pt phone one line cut it to
-    /// "818.1…", so where the two do not share a line it takes its own, and
-    /// past AX4 the title wraps at a word rather than ending in "TOKE…".
-    private var tokensHeader: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 0) {
-                sectionTitle("Tokens per day")
-                tokensTotal(lead: " · ")
-            }
-            .lineLimit(1)
-            VStack(alignment: .leading, spacing: 2) {
-                sectionTitle("Tokens per day")
-                tokensTotal(lead: "")
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func tokensTotal(lead: String) -> some View {
+    private var tokensTotal: some View {
         let total = UsageDetailData.fmtTokens(detail.totalTokens)
-        return Text(lead + total + " total")
-            .font(.system(.caption2, design: .rounded))
-            .foregroundStyle(Theme.textTertiary)
-            // Not the "·", which is layout.
+        return Text(total + " total")
+            .font(.system(.subheadline, design: .rounded).weight(.semibold))
+            .foregroundStyle(Theme.textPrimary)
             .accessibilityLabel(total + " tokens in total")
     }
 
-    @ViewBuilder
-    private var legend: some View {
-        if detail.series.isEmpty {
-            Text("limit history starts once reported")
-                .font(.system(.caption2, design: .rounded))
-                .foregroundStyle(Theme.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
-        } else {
-            // The keys wrap as words do: one row where they fit, and a new row
-            // where the next does not. Six windows take two rows at the
-            // default size rather than six, and at the accessibility sizes
-            // each key gets a row of its own. Each is what the chart draws
-            // for its window: a sample of its line, or its mark while it has
-            // a single reading.
-            FlowRows(spacing: 12, rowSpacing: 4) {
-                ForEach(detail.series) { series in
-                    HStack(spacing: 6) {
-                        SeriesSwatch(index: series.colorIndex, singleReading: series.isSingleReading)
-                        // A key cut short names nothing, and an id is not a
-                        // word: wrapped, the system hyphenates it, and at AX5
-                        // "session_gpt_6_astra" became "session_gp-" over
-                        // "t_6_astra", a window that does not exist. One line,
-                        // shrinking where a row is narrower than the name.
-                        Text(series.windowId)
-                            .font(.system(.caption2, design: .rounded))
-                            .foregroundStyle(Theme.textSecondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.5)
+    private var limitsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("Account plan used")
+            if detail.series.isEmpty {
+                Text("No plan limits reported yet.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.textSecondary)
+            } else {
+                FlowRows(spacing: 12, rowSpacing: 6) {
+                    ForEach(detail.series) { series in
+                        HStack(spacing: 6) {
+                            SeriesSwatch(index: series.colorIndex, singleReading: series.isSingleReading)
+                            Text(series.label)
+                                .font(.system(.caption2, design: .rounded))
+                                .foregroundStyle(Theme.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
+                // The chart's accessibility descriptor already names each window.
+                .accessibilityHidden(true)
+
+                UsageChart(detail: detail, name: name, measure: .limits)
+                    .dynamicTypeSize(...UsageChart.largestTextSize)
             }
-            // The key is for eyes. VoiceOver hears every window named, with
-            // its readings, from the chart itself.
-            .accessibilityHidden(true)
         }
+        .usageCard()
     }
 
     // MARK: Where the tokens went
 
     private var projectsCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("Where the tokens went")
-
-            if detail.projects.isEmpty {
-                Text("No per-project token data reported yet.")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.textSecondary)
-            } else {
-                ForEach(detail.projects) { project in
-                    projectRow(project)
-                }
+            sectionTitle("Share of total tokens")
+            ForEach(detail.projects) { project in
+                projectRow(project)
             }
         }
         .usageCard()
     }
 
     private func projectRow(_ project: UsageDetailData.Project) -> some View {
-        let share = detail.topProjectTokens > 0 ? project.tokens / detail.topProjectTokens : 0
-        let percent = detail.totalTokens > 0
-            ? Int((project.tokens / detail.totalTokens * 100).rounded())
-            : 0
+        let share = detail.share(of: project)
+        let percent = Int((share * 100).rounded())
         return VStack(alignment: .leading, spacing: 4) {
             if typeSize.isAccessibilitySize {
                 // At AX3 the figures alone took 190pt of a 375pt phone and cut
@@ -273,8 +264,7 @@ struct UsageDetailView: View {
                     // tokens look like a chart of planning.
                     Capsule()
                         .fill(Theme.accent)
-                        // A hairline keeps the smallest project visible.
-                        .frame(width: share > 0 ? max(geo.size.width * share, 4) : 0)
+                        .frame(width: geo.size.width * share)
                 }
             }
             .frame(height: 6)
@@ -321,11 +311,9 @@ struct UsageDetailView: View {
     // MARK: Note
 
     private var note: some View {
-        Text("Bars are tokens your agent spent, read from its own local logs. "
-             + "Lines are the account-wide plan limit, recorded from when this board "
-             + "first saw it. They track each other but are not the same measure.")
-            .font(.caption2)
-            .foregroundStyle(Theme.textTertiary)
+        Text("Token counts come from local logs. Plan limits apply to the whole account.")
+            .font(.footnote)
+            .foregroundStyle(Theme.textSecondary)
             .lineSpacing(2)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 2)
@@ -334,18 +322,14 @@ struct UsageDetailView: View {
 
 // MARK: - Chart
 
-/// Bars (tokens, left axis) with the limit lines over them (percent, right
-/// axis). Everything is laid out from the plot rectangle, and the plot from
-/// the labels around it as the reader's text size draws them, so it scales
-/// from an iPhone SE to an iPad without a second set of numbers.
+/// Two plots with a common UTC day grid and left margin. The same date
+/// always falls at the same horizontal position, regardless of the units.
 private struct UsageChart: View {
     let detail: UsageDetailData
     let name: String
-    /// VoiceOver's name for each window, by id.
-    let windowNames: [String: String]
+    let measure: UsageChartDescriptor.Measure
 
-    /// Where the axis labels stop growing: AX2, 24pt. Past it the two axes'
-    /// labels would take most of a phone's width from the plot. The legend
+    /// Cap the axis text at AX2 to leave room for the plot. The legend
     /// and the titles keep growing, and VoiceOver has every value from the
     /// chart's own description at any size.
     static let largestTextSize = DynamicTypeSize.accessibility2
@@ -362,8 +346,7 @@ private struct UsageChart: View {
     /// who enlarges the text can still tell its shape.
     static func growth(textScale: CGFloat) -> CGFloat { 1 + (textScale - 1) / 2 }
 
-    /// 150pt at the default size.
-    private var plotHeight: CGFloat { 150 * Self.growth(textScale: textScale) }
+    private var plotHeight: CGFloat { 105 * Self.growth(textScale: textScale) }
 
     /// caption2's line height, 13pt at the default size.
     private var labelLine: CGFloat { 13 * textScale }
@@ -376,7 +359,7 @@ private struct UsageChart: View {
         // label for "0%", a gap, and the dates. `draw` measures the labels and
         // places them to the same sum.
         .frame(height: plotHeight + 2 * labelLine + 5)
-        .accessibilityRepresentation { accessibleCharts }
+        .accessibilityRepresentation { accessibleChart }
     }
 
     private func draw(_ context: inout GraphicsContext, size: CGSize) {
@@ -396,14 +379,12 @@ private struct UsageChart: View {
         let lineHeight = zeroTokens.measure(in: unbounded).height
         let widestDay = dayLabels.map(width).max() ?? 0
 
-        // A date is centred under its day, and the first and last days sit on
-        // the plot's edges, so half a date must fit either side as well.
-        // Today's mark for a single reading reaches past the plot's right
-        // edge and grows with the plot, so the gap before the percentages
-        // grows by the same rule and the mark never meets "100%".
-        let gap = 6 * Self.growth(textScale: textScale)
-        let leading = max(max(width(topTokens), width(zeroTokens)) + 8, widestDay / 2)
-        let trailing = max((percentLabels.map(width).max() ?? 0) + gap, widestDay / 2)
+        // Reserve the wider of both axes on both plots. Allow half a date
+        // beyond each edge, and room for a single-reading marker's outline.
+        let gap = 8 * Self.growth(textScale: textScale)
+        let axisWidth = max(width(topTokens), width(zeroTokens), percentLabels.map(width).max() ?? 0)
+        let leading = max(axisWidth + gap, widestDay / 2)
+        let trailing = max(gap, widestDay / 2)
         let top = lineHeight / 2 + 1
         let plotWidth = size.width - leading - trailing
         let plotHeight = size.height - top - (lineHeight / 2 + 3 + lineHeight + 1)
@@ -425,64 +406,68 @@ private struct UsageChart: View {
             bottom - plotHeight * min(max(percent, 0), 100) / 100
         }
 
-        // Grid and the right-hand percentage axis.
+        // Grid. Only the limit chart has a percentage axis.
         for (percent, label) in zip(Self.gridPercents, percentLabels) {
             let lineY = y(percent: Double(percent))
             var line = Path()
             line.move(to: CGPoint(x: leading, y: lineY))
             line.addLine(to: CGPoint(x: size.width - trailing, y: lineY))
             context.stroke(line, with: .color(Theme.cardBorder), lineWidth: 1)
-            context.draw(label, at: CGPoint(x: size.width - trailing + gap, y: lineY), anchor: .leading)
-        }
-
-        // Left-hand token axis: the busiest day at the top, zero at the bottom.
-        context.draw(topTokens, at: CGPoint(x: leading - 8, y: top), anchor: .trailing)
-        context.draw(zeroTokens, at: CGPoint(x: leading - 8, y: bottom), anchor: .trailing)
-
-        // Bars: tokens for the day, scaled to the busiest one.
-        let barColor = Theme.color(for: .done).opacity(0.5)
-        for (index, tokens) in detail.tokensPerDay.enumerated() where tokens > 0 {
-            let height = plotHeight * CGFloat(tokens / detail.maxTokens)
-            let rect = CGRect(x: x(index) - barWidth / 2,
-                              y: bottom - height,
-                              width: barWidth,
-                              height: max(height, 1))
-            context.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(barColor))
-        }
-
-        // Lines: one per limit window, over the bars, each in its own colour
-        // and pattern. Each is cased in the card's colour first, so it holds
-        // up where it crosses a bar (the first line is the bars' own green,
-        // 2.81:1 against them uncased) and passes visibly over the lines drawn
-        // before it.
-        for series in detail.series {
-            let color = Theme.seriesColor(series.colorIndex)
-            var path = Path()
-            var drawn = 0
-            var lastPoint = CGPoint.zero
-            for (index, value) in series.values.enumerated() {
-                guard let value else { continue }
-                let point = CGPoint(x: x(index), y: y(percent: value))
-                if drawn == 0 { path.move(to: point) } else { path.addLine(to: point) }
-                drawn += 1
-                lastPoint = point
+            if measure == .limits {
+                context.draw(label, at: CGPoint(x: leading - gap, y: lineY), anchor: .trailing)
             }
-            if drawn == 1 {
-                // A board that only just started recording a window has a
-                // single reading, and a one-point path draws nothing: mark it
-                // with the window's shape (Theme.seriesMarker), cased as a
-                // line is, in its own outline 1.25pt out in the card's colour.
-                let mark = Theme.seriesMarker(series.colorIndex)
-                    .path(centredOn: lastPoint, scale: Self.growth(textScale: textScale))
-                context.stroke(mark, with: .color(Theme.card), style: StrokeStyle(lineWidth: 2.5, lineJoin: .round))
-                context.fill(mark, with: .color(color))
-            } else if drawn > 1 {
-                let style = Theme.seriesStroke(series.colorIndex)
-                context.stroke(path,
-                               with: .color(Theme.card),
-                               style: StrokeStyle(lineWidth: style.lineWidth + 2.5,
-                                                  lineCap: .round, lineJoin: .round))
-                context.stroke(path, with: .color(color), style: style)
+        }
+
+        switch measure {
+        case .tokens:
+            // Left-hand token axis: the busiest day at the top, zero at the bottom.
+            context.draw(topTokens, at: CGPoint(x: leading - gap, y: top), anchor: .trailing)
+            context.draw(zeroTokens, at: CGPoint(x: leading - gap, y: bottom), anchor: .trailing)
+
+            // Bars: tokens for the day, scaled to the busiest one.
+            let barColor = Theme.accent.opacity(0.85)
+            for (index, reading) in detail.tokensPerDay.enumerated() {
+                // Missing days stay blank. An explicitly reported zero gets a hairline.
+                guard let tokens = reading else { continue }
+                let height = max(1, plotHeight * CGFloat(tokens / detail.maxTokens))
+                let rect = CGRect(x: x(index) - barWidth / 2,
+                                  y: bottom - height,
+                                  width: barWidth,
+                                  height: height)
+                context.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(barColor))
+            }
+
+        case .limits:
+            // Case each line in the card's colour where the lines cross.
+            for series in detail.series {
+                let color = Theme.seriesColor(series.colorIndex)
+                var path = Path()
+                var drawn = 0
+                var lastPoint = CGPoint.zero
+                for (index, value) in series.values.enumerated() {
+                    guard let value else { continue }
+                    let point = CGPoint(x: x(index), y: y(percent: value))
+                    if drawn == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                    drawn += 1
+                    lastPoint = point
+                }
+                if drawn == 1 {
+                    // A board that only just started recording a window has a
+                    // single reading, and a one-point path draws nothing: mark it
+                    // with the window's shape (Theme.seriesMarker), cased as a
+                    // line is, in its own outline 1.25pt out in the card's colour.
+                    let mark = Theme.seriesMarker(series.colorIndex)
+                        .path(centredOn: lastPoint, scale: Self.growth(textScale: textScale))
+                    context.stroke(mark, with: .color(Theme.card), style: StrokeStyle(lineWidth: 2.5, lineJoin: .round))
+                    context.fill(mark, with: .color(color))
+                } else if drawn > 1 {
+                    let style = Theme.seriesStroke(series.colorIndex)
+                    context.stroke(path,
+                                   with: .color(Theme.card),
+                                   style: StrokeStyle(lineWidth: style.lineWidth + 2.5,
+                                                      lineCap: .round, lineJoin: .round))
+                    context.stroke(path, with: .color(color), style: style)
+                }
             }
         }
 
@@ -509,34 +494,20 @@ private struct UsageChart: View {
 
     // MARK: VoiceOver
 
-    /// What VoiceOver has in the canvas's place: the two measures as two
-    /// charts, each with a summary and an Audio Graph. Tokens and a plan
-    /// limit's percentage do not convert (the fourth principle), so they are
-    /// not put on one scale for the ear either.
-    @ViewBuilder
-    private var accessibleCharts: some View {
-        VStack(spacing: 0) {
-            Text(tokensSummary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityChartDescriptor(
-                    UsageChartDescriptor(measure: .tokens, detail: detail, names: windowNames,
-                                         title: "\(name) tokens per day", summary: tokensSummary)
-                )
-            if !detail.series.isEmpty {
-                Text(limitsSummary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityChartDescriptor(
-                        UsageChartDescriptor(measure: .limits, detail: detail, names: windowNames,
-                                             title: "\(name) plan limit", summary: limitsSummary)
-                    )
-            }
-        }
+    private var accessibleChart: some View {
+        let summary = measure == .tokens ? tokensSummary : limitsSummary
+        let title = measure == .tokens ? "\(name) tokens per day" : "\(name) plan limit"
+        return Text(summary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityChartDescriptor(
+                UsageChartDescriptor(measure: measure, detail: detail, title: title, summary: summary)
+            )
     }
 
     private var tokensSummary: String {
         let days = detail.days.count
         guard detail.totalTokens > 0,
-              let busiest = detail.tokensPerDay.indices.max(by: { detail.tokensPerDay[$0] < detail.tokensPerDay[$1] })
+              let busiest = detail.tokensPerDay.firstIndex(of: detail.maxTokens)
         else {
             return "\(name) tokens per day over the last \(days) days: none reported."
         }
@@ -556,7 +527,7 @@ private struct UsageChart: View {
             guard let latest = readings.last, let highest = readings.max(),
                   let first = series.values.firstIndex(where: { $0 != nil }) else { continue }
             let since = first > 0 ? ", since \(UsageDetailData.dayLabel(detail.days[first]))" : ""
-            parts.append("\(windowNames[series.windowId] ?? series.windowId)\(since): "
+            parts.append("\(series.label)\(since): "
                          + "\(Int(latest.rounded())) percent at the latest reading, "
                          + "\(Int(highest.rounded())) percent on the highest day.")
         }
@@ -571,7 +542,6 @@ private struct UsageChartDescriptor: AXChartDescriptorRepresentable {
 
     let measure: Measure
     let detail: UsageDetailData
-    let names: [String: String]
     let title: String
     let summary: String
 
@@ -583,7 +553,9 @@ private struct UsageChartDescriptor: AXChartDescriptorRepresentable {
             let tokens = AXDataSeriesDescriptor(
                 name: "Tokens",
                 isContinuous: false,
-                dataPoints: zip(days, detail.tokensPerDay).map { AXDataPoint(x: $0, y: $1) }
+                dataPoints: zip(days, detail.tokensPerDay).compactMap { day, tokens in
+                    tokens.map { AXDataPoint(x: day, y: $0) }
+                }
             )
             let yAxis = AXNumericDataAxisDescriptor(title: "Tokens",
                                                     range: 0...detail.maxTokens,
@@ -595,7 +567,7 @@ private struct UsageChartDescriptor: AXChartDescriptorRepresentable {
         case .limits:
             let lines = detail.series.map { series in
                 AXDataSeriesDescriptor(
-                    name: names[series.windowId] ?? series.windowId,
+                    name: series.label,
                     isContinuous: true,
                     dataPoints: zip(days, series.values).compactMap { day, value in
                         value.map { AXDataPoint(x: day, y: $0) }
@@ -690,10 +662,7 @@ private struct MarkKey: View {
 
 /// Its children in rows, left to right, starting a row wherever the next
 /// would not fit. Each is offered its own width, or the row's whole width
-/// where its own is more, which a child too wide for any row has to fit
-/// itself into (a legend key shrinks its name). Asked for its ideal size it
-/// is one row, which is what lets the legend share the header's line when
-/// there is room.
+/// where its own is more, so long model names can wrap at larger sizes.
 private struct FlowRows: Layout {
     let spacing: CGFloat
     let rowSpacing: CGFloat
@@ -742,6 +711,7 @@ struct UsageDetailData {
 
     struct Series: Identifiable {
         let windowId: String
+        let label: String
         /// One value per day; nil for days before the series started.
         let values: [Double?]
         let colorIndex: Int
@@ -762,24 +732,33 @@ struct UsageDetailData {
 
     /// UTC days, oldest first, "YYYY-MM-DD".
     let days: [String]
-    let tokensPerDay: [Double]
+    /// A day with no report is different from an explicit zero.
+    let tokensPerDay: [Double?]
     let series: [Series]
     let projects: [Project]
     /// Never zero, so bar heights are always divisible.
     let maxTokens: Double
     let totalTokens: Double
-    let topProjectTokens: Double
 
-    init(history: UsageHistory, source: String) {
+    func share(of project: Project) -> Double {
+        guard totalTokens > 0 else { return 0 }
+        return min(1, project.tokens / totalTokens)
+    }
+
+    init(history: UsageHistory, source: String, windows: [UsageWindow] = []) {
         let days = UsageHistory.dayRange(history.days)
         var indexOfDay: [String: Int] = [:]
         for (index, day) in days.enumerated() { indexOfDay[day] = index }
 
-        var tokensPerDay = [Double](repeating: 0, count: days.count)
+        var tokensPerDay = [Double?](repeating: nil, count: days.count)
         var totalsByProject: [String: Double] = [:]
         var projectOrder: [String] = []
         for row in history.projects where row.source == source {
-            if let index = indexOfDay[row.day] { tokensPerDay[index] += row.tokens }
+            // The server's rolling interval can include the day just before
+            // this grid. A project's numerator must cover the same days as
+            // the overall denominator and the bars.
+            guard let index = indexOfDay[row.day] else { continue }
+            tokensPerDay[index] = (tokensPerDay[index] ?? 0) + row.tokens
             if totalsByProject[row.project] == nil { projectOrder.append(row.project) }
             totalsByProject[row.project, default: 0] += row.tokens
         }
@@ -796,15 +775,35 @@ struct UsageDetailData {
         self.series = history.history
             .filter { $0.source == source }
             .enumerated()
-            .map { index, series in
-                Series(windowId: series.windowId,
-                       values: UsageHistory.sampleSeries(series.points, onto: days),
-                       colorIndex: index)
+            .compactMap { index, series in
+                let values = UsageHistory.sampleSeries(series.points, onto: days)
+                guard values.contains(where: { $0 != nil }) else { return nil }
+                let label = windows.first { $0.id == series.windowId }?.label
+                return Series(windowId: series.windowId,
+                              label: Self.windowLabel(id: series.windowId, reported: label),
+                              values: values, colorIndex: index)
             }
         self.projects = projects
-        self.maxTokens = max(1, tokensPerDay.max() ?? 1)
-        self.totalTokens = tokensPerDay.reduce(0, +)
-        self.topProjectTokens = projects.first?.tokens ?? 0
+        let reported = tokensPerDay.compactMap { $0 }
+        self.maxTokens = max(1, reported.max() ?? 0)
+        self.totalTokens = reported.reduce(0, +)
+    }
+
+    /// The board's label is authoritative. Historical windows can outlive
+    /// their current usage report, leaving only an id such as "week_fable".
+    static func windowLabel(id: String, reported: String?) -> String {
+        if let label = reported?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !label.isEmpty, label != id { return label }
+        let words = id.split(separator: "_")
+        guard let first = words.first else { return "Plan limit" }
+        let period: String
+        switch first {
+        case "session": period = "Session"
+        case "week": period = "Weekly"
+        default: return words.joined(separator: " ").capitalized
+        }
+        let model = words.dropFirst().map { $0 == "gpt" ? "GPT" : $0.capitalized }.joined(separator: " ")
+        return model.isEmpty ? period : "\(period) (\(model))"
     }
 
     /// "1.2B", "3.4M", "12K", "907" — the web dashboard's fmtTokens.
@@ -830,6 +829,43 @@ struct UsageDetailData {
         formatter.setLocalizedDateFormatFromTemplate("d MMM")
         return formatter
     }()
+}
+
+// MARK: - History recovery
+
+/// Shared by the usage and session timelines. On a refresh failure, the
+/// timestamp belongs to the last successful reading still on the screen.
+struct HistoryLoadNotice: View {
+    let message: String
+    let lastUpdated: Date?
+    let loading: Bool
+    let retry: () async -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(message, systemImage: "exclamationmark.triangle")
+                .font(.headline)
+                .foregroundStyle(Theme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            if let lastUpdated {
+                Text("Last updated \(lastUpdated.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            Button {
+                Task { await retry() }
+            } label: {
+                Text(loading ? "Retrying…" : "Retry")
+                    .frame(minHeight: 44)
+                    .font(.headline)
+            }
+            .buttonStyle(.borderless)
+            .tint(Theme.accent)
+            .disabled(loading)
+        }
+        .usageCard()
+    }
 }
 
 // MARK: - Card chrome

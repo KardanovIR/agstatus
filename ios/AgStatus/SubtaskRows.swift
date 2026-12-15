@@ -131,12 +131,10 @@ struct SubtaskBlock: View {
     @Environment(\.subtaskSlots) private var ledger
     @Environment(\.subtasksOpenScreen) private var phoneRules
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// 28pt a row, not 44. A row opens the same session screen as its
-    /// neighbours, only scrolled to a different subagent, so a mis-tap costs
-    /// a scroll. Focus is the card's one control that reaches across to
-    /// another machine, and it keeps its 44. Scaled with the rows' text, so
-    /// large text keeps the air the design gives a row at the default size.
-    @ScaledMetric(relativeTo: .footnote) private var rowHeight: CGFloat = 28
+    // Adjacent controls can lead to different subagents. Keep a full
+    // touch target even with small text, and allow larger text to grow.
+    @ScaledMetric(relativeTo: .footnote) private var lineHeight: CGFloat = 28
+    private var rowHeight: CGFloat { max(44, lineHeight) }
 
     let session: Session
     let subtasks: Subtasks
@@ -197,7 +195,7 @@ struct SubtaskBlock: View {
         switch footer {
         case .count:
             FooterWords(footer: footer)
-                .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: lineHeight, alignment: .leading)
         case .expand:
             Button { toggleSubtasks(session.id) } label: {
                 FooterControl(footer: footer, chevron: "chevron.down", height: rowHeight)
@@ -556,7 +554,9 @@ struct SubtaskScreenRow: View {
 
     var body: some View {
         Group {
-            if wide {
+            // A blocked request can contain a long command. Give it a
+            // full line even when the label alone would fill a tablet row.
+            if wide && item.state != .blocked {
                 HStack(spacing: Theme.Space.sm) {
                     SubtaskStateLabel(state: item.state, roomy: true)
                         .frame(width: stateColumn, alignment: .leading)
@@ -598,14 +598,15 @@ struct SubtaskScreenRow: View {
         Text(item.label)
             .font(.subheadline)
             .foregroundStyle(Theme.textPrimary)
-            .lineLimit(1)
+            .lineLimit(item.state == .blocked ? nil : 1)
     }
 
     private var activity: some View {
-        Text(item.activity)
+        Text(verbatim: item.activity)
             .font(.footnote)
-            .foregroundStyle(Theme.textTertiary)
-            .lineLimit(1)
+            .foregroundStyle(item.state == .blocked ? Theme.textSecondary : Theme.textTertiary)
+            .lineLimit(item.state == .blocked ? nil : 1)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     /// The order the session screen lists them in: whoever needs you first,

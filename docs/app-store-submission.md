@@ -87,10 +87,11 @@ ON THE BOARD
 • One card per session, color-coded through six states: idle, planning, coding, testing, blocked, done
 • The last thing the agent reported — the file it is editing, the test command it ran, the approval it is waiting for
 • A session's running subagents as rows on its card: what each was asked to do, what it is doing and its state; one waiting on your approval turns the card blocked
-• Blocked and finished cards carry the color while busy ones recede, so the ones that need you stand out; a session that has gone quiet loses its color, shows a “?” and says how long it has been silent
+• Blocked cards stand out with a tinted background. A quiet session shows a “?” and says how long it has been silent
 • While a session is blocked, a bar along the bottom names it and its project; tap the bar to bring that card into view, and again for the next one
 • Updates stream in as they happen — no polling, no refresh button
-• Long-press a card to dismiss it or, with Focus set up on your Mac, bring its terminal to the front; on iPhone you can also swipe it away
+• With Focus set up, bring a blocked window to the front on your computer and review it there
+• Long-press or swipe a card to request removal. Confirm to remove the session and its history from the board
 • Keep-screen-awake option for when the board lives on a desk or a shelf
 
 PLAN LIMITS AT A GLANCE
@@ -113,7 +114,7 @@ OPEN SOURCE AND SELF-HOSTABLE
 The server, the command-line tool, the hook, and this app are open source under the MIT license. Point the app at the hosted service or at a server you run yourself — the whole backend is a single process, and every screen in the app works the same either way.
 
 TRY IT BEFORE YOU SET ANYTHING UP
-Tap “Try the demo” on the welcome screen for a fully populated board — sample sessions moving through their states, usage bars, and timelines. Demo mode runs entirely on your device and sends nothing anywhere.
+Tap “Explore a demo board” on the welcome screen for a fully populated board — sample sessions moving through their states, usage bars, and timelines. Demo mode runs entirely on your device and sends nothing anywhere.
 
 Designed for iPhone and iPad, with a dark interface. Showing real sessions requires a computer running a compatible coding agent.
 
@@ -150,7 +151,7 @@ The reviewer has no machine running a coding agent, so the board would look
 empty. These notes must lead with the demo.
 
 ```
-FIRST: on the welcome screen, tap “Try the demo” (small link at the bottom). That fills the board with sample agent sessions, plan-usage bars, and session timelines, and is the fastest way to review every screen. Demo mode runs entirely on device — no network, no server, no data sent. You can also start it later from Settings → Demo → Start demo, and stop it the same way.
+FIRST: on the welcome screen, tap “Explore a demo board”. That fills the board with sample agent sessions, plan-usage bars, and session timelines, and is the fastest way to review every screen. Demo mode runs entirely on device — no network, no server, no data sent. You can also start it later from Settings → Demo → Start demo, and stop it the same way.
 
 NO ACCOUNT, NO LOGIN, NO PAYMENT. There is no sign-up, no email, no password, no subscription, no in-app purchase, and no promo code to enter. Every feature is available on first launch. No demo credentials are needed, because there are no credentials.
 
@@ -158,11 +159,11 @@ WHAT THE APP IS
 AgStatus is a live status board for AI coding agents running on a developer's own computer. A small open-source hook that the user installs on that computer (one terminal command, “curl -fsSL https://agstatus.online/install.sh | sh”) posts a status update each time an agent starts a session, edits a file, runs tests, or gets blocked waiting for approval. The app subscribes to that board over Server-Sent Events and shows one card per session, plus plan-usage bars and a per-session history timeline.
 
 WHY THE BOARD LOOKS EMPTY WITHOUT THE DEMO
-A real board only has content when a computer is posting to it, so “Create a status board” on a review device will correctly show the “No agents yet” empty state. This is expected behavior, not a bug — please use demo mode to see the populated UI.
+A real board only has content when a computer is posting to it, so “Create a new board” on a review device will correctly show the “No agents yet” empty state. This is expected behavior, not a bug — please use demo mode to see the populated UI.
 
 OPTIONAL: EXERCISING THE LIVE PATH
-1. Tap “Create a status board”. This creates an anonymous board on https://agstatus.online (still no account) and connects over SSE; the dot in the top-left turns green.
-2. The empty state shows a webhook URL with a copy button. Posting to it from any HTTP client makes a card appear instantly:
+1. Tap “Create a new board”. This creates an anonymous board on https://agstatus.online (still no account) and connects over SSE; the dot in the top-left turns green.
+2. On the empty board, expand “Advanced” and copy the webhook URL. Run this command with that URL to create a sample card.
    curl -X POST "<copied webhook URL>" -H "Content-Type: application/json" -d '{"id":"review-1","name":"review-session","status":"coding","message":"Editing app.ts","project":"demo"}'
    Repeat with "status":"blocked" or "done" to watch the card change, then tap the card for its history timeline.
 3. Settings → Danger zone → “Delete board and all its data” removes everything created during review.
@@ -171,7 +172,7 @@ PUSH NOTIFICATIONS
 The app implements APNs push: opt-in alerts when an agent is blocked or finishes a turn. The hosted server at agstatus.online has APNs configured and reports push as available, so on a board created there notifications can be turned on in Settings → Notifications. The app asks for notification permission only then, or when “Enable” is tapped on the one-time tip the board shows once it has a card.
 
 CAMERA
-The camera does exactly one thing: scan the pairing QR code printed by the setup command on the user's computer (“Scan setup QR code”). Declining camera access loses nothing — “Enter board URL” and the typed pairing code cover the same setup, and demo mode needs neither. Nothing is recorded or uploaded.
+The camera does exactly one thing: scan the pairing QR code printed by the setup command on the user's computer (“Scan setup QR code”). Declining camera access loses nothing — “Paste board link” and the typed pairing code cover the same setup, and demo mode needs neither. Nothing is recorded or uploaded.
 
 THIRD-PARTY NAMES
 Claude Code (Anthropic) and Codex (OpenAI) are named only to describe compatibility: AgStatus reads their public hook systems. This is an independent open-source project (MIT), not affiliated with, endorsed by, or sponsored by Anthropic or OpenAI, and the description says so explicitly.
