@@ -276,7 +276,7 @@ second running under it (the rail is 50.5pt tall and two lines of name 48, so
 both lines stand beside it at every size, and SwiftUI's Text cannot flow round
 it); and a wide card only where its name has as much room beside the rail as
 across at the next size up (it turns the 11-inch narrow at the default size,
-every card on it 11pt taller).
+every card on it 7.5 to 15.5pt taller).
 
 At the default size a wide card with a name of one line is 87pt tall, two lines
 101 and three 123; a narrow card is 94.5 and 116.5. Blocked, waiting for approval
@@ -352,7 +352,7 @@ one), neighbours that make room for it, and one mark where it lands.
 - **A board at its end:** a reader scrolled to the foot of the board sees it
   hold still. When its tallest column lost a card, the scroll view followed the
   shorter board, eased or not, and the other two columns, which had no news,
-  slid 119.5pt down the screen in the measured case. So a live change that
+  slid 119.5pt down the screen in the case measured. So a live change that
   would pull the reader's window keeps the columns as tall as the window
   reaches: only the column that lost a card moves, its cards closing up into
   empty room at the foot. The room goes, with nothing on the screen moving,

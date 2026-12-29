@@ -1786,10 +1786,11 @@ private struct FocusStatusLine: View {
         }
         .font(.caption)
         .padding(.top, lead)
-        // Not on the beat. It comes and goes with the card's state, whose
-        // words are drawn at once, where they will stand (`Unfolding`):
-        // animated, "Unseen for 41m" would cross-fade into "Waited 3m" on its
-        // way up over them.
+        // Not on the beat. It comes with a change of the card's state and
+        // goes with its next change, a new line included, and is drawn as the
+        // words of that change are: at once, where they will stand
+        // (`Unfolding`). Animated, "Unseen for 41m" would cross-fade into
+        // "Waited 3m" on its way up over them.
         .motion(.snappy, value: state)
         .accessibilityElement(children: .combine)
         // Said aloud as it lands. The cursor is on the Focus button, or on

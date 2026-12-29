@@ -217,9 +217,8 @@ final class SessionStore {
     /// The kanban's cards in flight, for as long as it is showing
     /// (`kanbanShows`): what `held` waits for, and how the store knows that
     /// the demo is to keep the kanban's pace. Nil everywhere else, where the
-    /// demo is as it always was and what waits waits only for a rolling
-    /// reading (`turns`). Weak: a board that has left the screen takes its
-    /// flights with it.
+    /// demo is as it always was and what waits waits for the board's `turns`.
+    /// Weak: a board that has left the screen takes its flights with it.
     @ObservationIgnored private weak var flights: CardFlights?
     /// Off the kanban, the board's readings (`BoardView.turns`), for as long as
     /// a list or the stacked board shows: what a frame waits for there, as it
@@ -463,9 +462,10 @@ final class SessionStore {
 
     /// A `session` frame of the stream: the card it is about, as it is now.
     ///
-    /// Applied at once, unless the kanban has cards in flight, or a card's
-    /// reading is rolling, on any board: then it waits for them to land
-    /// (`HeldFrames`, `CardFlights.settles`).
+    /// Applied at once, unless something is moving that it would stop: the
+    /// kanban's cards in flight, or on any board a card's reading that rolls,
+    /// a card that opens or closes, a list that slides. Then it waits for
+    /// that to land (`HeldFrames`, `CardFlights.settles`).
     private func receive(_ session: Session) {
         let now = CardFlights.now
         if held.holds(.frame(session), landing: settles, at: now) {
@@ -502,9 +502,8 @@ final class SessionStore {
         lastActivityAt = Date()
     }
 
-    /// A `remove` frame of the stream. While the kanban has cards in flight,
-    /// or a reading rolls, it waits for them to land, as a frame does
-    /// (`receive`).
+    /// A `remove` frame of the stream. While something is moving that it would
+    /// stop, it waits for that to land, as a frame does (`receive`).
     private func remove(_ id: String) {
         if held.holds(.removal(id), landing: settles, at: CardFlights.now) {
             traceHeld("\(id) leaves when they land")
@@ -615,7 +614,7 @@ final class SessionStore {
 
     /// When what the stream says can be drawn without stopping anything that
     /// moves: the kanban's cards in flight and its readings, or off it the
-    /// board's readings.
+    /// board's `turns`.
     private var settles: TimeInterval { flights?.settles ?? turns?.settles ?? 0 }
 
     /// The kanban is showing, with these cards in flight, or with nil is not.
@@ -779,12 +778,13 @@ final class SessionStore {
     private func removeFromBoard(_ id: String) {
         sessions.removeAll { $0.id == id }
         // Only where they hold it. Every card reads `removing`, and the board
-        // the queue, and either is told of a change that changed nothing.
+        // the queue and `beats`, and each is told of a write that changed
+        // nothing.
         if removing[id] != nil { removing[id] = nil }
         if removalQueue.contains(where: { $0.sessionID == id }) { removalQueue.removeAll { $0.sessionID == id } }
         setFocus(id, nil)
         statusSince[id] = nil
-        beats[id] = nil
+        if beats[id] != nil { beats[id] = nil }
     }
 
     /// Returns a pairing code, reusing the last unexpired one so reopening the
@@ -1034,7 +1034,10 @@ final class SessionStore {
 
     private func setFocus(_ id: String, _ state: FocusState?) {
         cancelFocusTimer(id)
-        focus[id] = state
+        // Only what changes: every card reads `focus`, and a write tells them
+        // all, nil over nil included. A removal clears it for a card that
+        // mostly never had any.
+        if focus[id] != state { focus[id] = state }
     }
 
     private func armAckTimer(_ id: String, cmdId: String, after seconds: TimeInterval) {
@@ -1134,9 +1137,9 @@ final class SessionStore {
         case .keep:
             break
         case .clear:
-            // Only when there is one: a write through the subscript tells every
-            // card that reads `beats` it changed, nil over nil included, and so
-            // re-ran every card's status line on every hook event.
+            // Only when there is one: a write through the subscript tells the
+            // board, which reads `beats`, that it changed, nil over nil
+            // included.
             if beats[new.id] != nil { beats[new.id] = nil }
         case .show(let beat):
             beats[new.id] = beat
@@ -1554,7 +1557,8 @@ final class SessionStore {
 /// then the cards it moves, and a card that leaves once those have landed.
 ///
 /// Times are `CardFlights.now`'s. Off the kanban nothing flies, and what waits
-/// waits only for a rolling reading (`CardFlights.settles`).
+/// waits for a reading that rolls, a card that opens or closes, or a list that
+/// slides (`CardFlights.turn`).
 struct HeldFrames {
     /// One thing the stream says.
     enum Change {
@@ -1883,7 +1887,7 @@ extension SessionStore {
 
     /// The store's paths that can change a card, in miniature: what the frames
     /// that wait are checked against (`verifyHeldFrames`). With a landing of
-    /// 0, which is a board with no kanban, nothing ever waits.
+    /// 0, which is a board where nothing moves, nothing ever waits.
     private struct HeldBoard {
         var cards: [Session] = []
         var held = HeldFrames()

@@ -77,9 +77,10 @@ struct BoardView: View {
     /// against to tell whether its changes move (`MoveGate`). Nil while
     /// another arrangement is showing, so a kanban just arrived at is drawn.
     @State private var drawnGate: MoveGate<BoardPlan.Shape>?
-    /// Off the kanban: when a card's reading last set off, which the store's
-    /// frames wait for (`readingsTurn`). Never set off, so nothing is in flight
-    /// and Focus always works.
+    /// Off the kanban: until when a card's reading rolls, a card opens or
+    /// closes, or the list slides, which the store's frames wait for
+    /// (`readingsTurn`). Never set off, so nothing is in flight and Focus
+    /// always works.
     @State private var turns = CardFlights()
     /// What the list or the stacked board was last drawn with (`MoveGate`).
     @State private var drawnCardGate: MoveGate<BoardPlan.CardCut>?
@@ -351,8 +352,8 @@ struct BoardView: View {
                         // a tap on Focus asks about. Both are the same for
                         // every card and constant between events. Off the
                         // kanban the form is its default, and the flights are
-                        // the board's readings, which a roll asks the store to
-                        // wait for (`turns`).
+                        // `turns`, in which a card that rolls, opens or closes
+                        // asks the store to wait for it.
                         .environment(\.laneCard, plan.laneCard)
                         .environment(\.cardFlights, plan.arrangement == .kanban ? flights : turns)
                 }
@@ -448,8 +449,7 @@ struct BoardView: View {
         // The store holds the stream's frames back for the kanban's flights,
         // and slows the demo to the kanban's pace, and the needs-you bar
         // waits for a card in flight to leave the view (`CardSight`), only
-        // while there is one. Off it the frames wait for a rolling reading
-        // alone.
+        // while there is one. Off it the frames wait for `turns`.
         .onChange(of: plan.arrangement == .kanban, initial: true) { _, isKanban in
             store.kanbanShows(isKanban ? flights : nil)
             store.readingsTurn(isKanban ? nil : turns)

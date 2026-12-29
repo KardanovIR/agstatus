@@ -46,13 +46,13 @@ The terms are the kanban's:
 
 | Change | What it does |
 |---|---|
-| A phase (planning to coding, done to idle) | Rolls, and the edge rises to its new ink at 55% (70% under Increase Contrast), once the reading has all but landed. At most one such mark a card every 2 s. Nothing else moves. The change of state never changes the card's height; a message that takes a second line does, at once, as it always did. |
+| A phase (planning to coding, done to idle) | Rolls, and the edge rises to its new ink at 55% (70% under Increase Contrast), once the reading has all but landed. At most one such mark a card every 2 s. Nothing else moves. The change of state never changes the card's height, but for the note below; a message that takes a second line does, at once, as it always did. |
 | Into BLOCKED, from anything | Rolls to BLOCKED, eases to red and opens, with **no mark**: the needs-you bar is the alarm, and comes or beats as it always did. A mark due or showing goes in 0.12 s, in the ink it came in. Above the default text size PLANNING, the widest word, would roll out over the name, so there BLOCKED is drawn at once, and the card opens as ever. |
 | Out of BLOCKED, or into DONE or IDLE, or a new prompt into work | Rolls, and the edge takes the kanban's landing mark, full ink, where the card stands. Out of BLOCKED it eases and closes as well. |
 | A turn soon after a mark | The turn's mark plays anyway, rising from whatever shows to full ink and never dipping, so a finish is never less than the phase change before it. |
 | Several changes on one card | Each rolls, carrying on to the newest; a change within 0.30 s of a roll's start waits for it, at most 1 s. |
 | A card arriving or leaving, live | The list slides, as before, and a card changed in the same update is never cross-faded from its old words to its new: it rolls and marks. A section's count and every card's age change in one frame. The next change waits for the slide. |
-| The note of how long a card waited ("Waited 2m") | Comes and goes with the change of state it belongs to, drawn at once where it will stand, as all the card's words are; the card opens or closes over it. |
+| The note of how long a card waited ("Waited 2m") | Comes with the change of state that ends the wait and goes with the card's next change, a new line included, drawn at once where it will stand, as all the card's words are. A card that opens or closes in that change does so over it. |
 | A list (reconnect, pull to refresh), a launch, a return to the app, a rotation, a new text size | Drawn at once: no slide, no roll, no mark; a roll in progress ends there. |
 | A List row that changed while scrolled off the screen | Comes back at rest in its new state. The next change in view rolls and marks. |
 | Going stale, waking | As on the kanban: going stale is drawn, and a stale reading never rolls. |
@@ -167,5 +167,9 @@ made again, of every kind of change, on a 6.3-inch simulator.
 - Once in 714 changes the List ended a row's roll in one frame (Measured). Its
   cause was not caught in 560 changes traced for it; the change is still marked,
   and never shows two words.
+- A list that lands within 0.4 s of a block or an answer draws the card at its
+  height at once, but in a colour past its own for the rest of the 0.4 s: what
+  is left of the running ease is added to the colour it is given.
 - Checked on iOS 26.5 only. The app runs from iOS 17, and the List's timing
-  behind the deferral and the row gate has not been seen on 17 or 18.
+  behind the deferral, the row gate and the wait for its slide has not been
+  seen on 17 or 18.

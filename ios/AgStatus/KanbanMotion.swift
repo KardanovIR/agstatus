@@ -760,10 +760,10 @@ final class CardFlights {
     /// Whether anything is in flight, as of now.
     var inFlight: Bool { Self.now < landing }
 
-    /// When the last card's reading to roll has landed (`RollingReading`), or
-    /// the list has slid for the last card to come or go
-    /// (`BoardView.scrollChrome`), by `now`. Only the store waits for it: a
-    /// rolling card has not moved, so a tap on its Focus brings the right
+    /// When the last card to roll, open or close where it stands has landed
+    /// (`RollingReading`), or the list has slid for the last card to come or
+    /// go (`BoardView.scrollChrome`), by `now`. Only the store waits for it:
+    /// a rolling card has not moved, so a tap on its Focus brings the right
     /// window forward.
     private(set) var turning: TimeInterval = 0
 
@@ -783,8 +783,8 @@ private struct CardFlightsKey: EnvironmentKey {
 
 extension EnvironmentValues {
     /// The kanban's cards in flight, or off it the board's `turns`, which
-    /// never fly: what waits while a reading rolls (`CardFlights.turn`). Nil
-    /// where no board sets it.
+    /// never fly: what the stream's next frame waits for (`CardFlights.turn`).
+    /// Nil where no board sets it.
     var cardFlights: CardFlights? {
         get { self[CardFlightsKey.self] }
         set { self[CardFlightsKey.self] = newValue }
