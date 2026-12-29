@@ -747,7 +747,11 @@ final class SessionStore {
         guard request.context == boardContext, removing[id] == nil,
               sessions.contains(where: request.matches) else { return }
         if isDemo {
-            remove(id)
+            // About as long as a server takes to answer. In the update that
+            // closes the alert the board is not in front of the reader yet
+            // (`BoardView.shownInFront`), and the card would go in one frame.
+            try? await Task.sleep(for: .milliseconds(250))
+            if request.context == boardContext { remove(id) }
             return
         }
         guard let board else { return }

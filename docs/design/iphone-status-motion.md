@@ -1,10 +1,17 @@
 # Status changes on the iPhone and the iPad's stacked board
 
-Status: **prototype, on `claude/iphone-status-motion`**, on top of the iPad's
-kanban (`claude/ipad-kanban`). The phone's card: the list every iPhone draws,
-and an iPad in Split View; and the iPad's stacked board, at the accessibility
-sizes where the kanban does not fit. The kanban, Android, the web and the
-server are unchanged.
+Status: **built, for the iOS release after 1.8.0.** The phone's card: the list
+every iPhone draws, and an iPad in Split View; and the iPad's stacked board, at
+the accessibility sizes where the kanban does not fit. The web's card has its
+own ([Status changes on the web board](web-status-motion.md)). The server is
+unchanged.
+
+It was made on 1.7.0's card and brought to 1.8.0's on 2026-12-29. There only a
+blocked card is tinted, and a blocked card says all of what it waits for and
+closes with its action, so it is about twice as tall as the same card in any
+other state. Changed in one frame, that threw the rest of the list down by the
+difference: so the card opens into that form and closes out of it. What was
+measured on 1.7.0's card and not again says so.
 
 The kanban marks every change of state with motion ([Status changes in
 place](ipad-kanban.md#status-changes-in-place)). The phone's card changed its
@@ -21,8 +28,16 @@ The terms are the kanban's:
 
 - **Roll**: the glyph and word rise one line in a window one line tall, over
   0.40 s on the card's glide. Never two words in one place.
-- **Ease**: the surface and the 1pt edge go to the new state's colours over the
-  same 0.40 s.
+- **Ease**: into BLOCKED and out of it, the surface and the 1pt edge go to the
+  new colours over the same 0.40 s. Between any other two states they are the
+  same neutral ones.
+- **Open** and **close**: into BLOCKED and out of it, the card's lower edge goes
+  from the one height to the other over the same 0.40 s and on the same curve,
+  and what stands under it goes with it. Its words are laid out once, where they
+  will stand, and are uncovered or covered: they never move, cross-fade or wrap
+  again on the way. Its name is drawn from the size it had to the one it has,
+  never past the room it has, and its reading goes from the line it stood on to
+  the one it stands on (`Unfolding`).
 - **Phase**: a change within one of the kanban's columns (planning, coding,
   testing and working; done and idle). **Turn**: a change between them, which
   is exactly what the kanban carries (`Lane`).
@@ -31,25 +46,30 @@ The terms are the kanban's:
 
 | Change | What it does |
 |---|---|
-| A phase (planning to coding, done to idle) | Rolls, eases, and the edge rises to its new ink at 55% (70% under Increase Contrast), once the reading has all but landed. At most one such mark a card every 2 s. Nothing else moves, and the card never changes height. |
-| Into BLOCKED, from anything | Rolls to BLOCKED and eases to red, with **no mark**: the needs-you bar is the alarm, and comes or beats as it always did. A mark due or showing goes in 0.12 s, in the ink it came in. |
-| Out of BLOCKED, or into DONE or IDLE, or a new prompt into work | Rolls, eases, and the edge takes the kanban's landing mark, full ink, where the card stands. |
+| A phase (planning to coding, done to idle) | Rolls, and the edge rises to its new ink at 55% (70% under Increase Contrast), once the reading has all but landed. At most one such mark a card every 2 s. Nothing else moves, and the card never changes height. |
+| Into BLOCKED, from anything | Rolls to BLOCKED, eases to red and opens, with **no mark**: the needs-you bar is the alarm, and comes or beats as it always did. A mark due or showing goes in 0.12 s, in the ink it came in. |
+| Out of BLOCKED, or into DONE or IDLE, or a new prompt into work | Rolls, and the edge takes the kanban's landing mark, full ink, where the card stands. Out of BLOCKED it eases and closes as well. |
 | A turn soon after a mark | The turn's mark plays anyway, rising from whatever shows to full ink and never dipping, so a finish is never less than the phase change before it. |
 | Several changes on one card | Each rolls, carrying on to the newest; a change within 0.30 s of a roll's start waits for it, at most 1 s. |
 | A card arriving or leaving, live | The list slides, as before, and a card changed in the same update is never cross-faded from its old words to its new: it rolls and marks. A section's count changes in one frame. |
-| A list (reconnect, pull to refresh, a card put back), a launch, a return to the app, a rotation, a new text size | Drawn at once: no slide, no roll, no mark; a roll in progress ends there. |
+| A list (reconnect, pull to refresh), a launch, a return to the app, a rotation, a new text size | Drawn at once: no slide, no roll, no mark; a roll in progress ends there. |
 | A List row that changed while scrolled off the screen | Comes back at rest in its new state. The next change in view rolls and marks. |
 | Going stale, waking | As on the kanban: going stale is drawn, and a stale reading never rolls. |
-| Reduce Motion | Nothing rolls, eases or slides. A phase's mark is there at once for 1.6 s, a turn's for 2.7 s; going BLOCKED has none. |
-| A card with no machine | The kanban's rule for where a word fits: at the default size an outgoing word wider than the new one's rail and the 12pt gap beside it (work or BLOCKED into DONE or IDLE) changes at once, still eased and marked. One that fits rolls, standing out on the leading side, whole. |
+| Reduce Motion | Nothing rolls, eases, opens or slides. A phase's mark is there at once for 1.6 s, a turn's for 2.7 s; going BLOCKED has none. |
+| A card with no machine | The kanban's rule for where a word fits: at the default size an outgoing word wider than the new one's rail and the 12pt gap beside it (work or BLOCKED into DONE or IDLE) changes at once, still marked. One that fits rolls, standing out on the leading side, whole. |
 | At the accessibility sizes, on a phone | The reading rolls on the card's own top line. |
+
+Since 1.8.0 the needs-you bar takes the streak's place. It rises over the streak
+and sinks from over it, so the board's foot is never empty while it comes or
+goes (`BoardFootRow`).
 
 At rest the card is as it was, but for one thing: the word alone gives the
 badge its line on every card, as on the kanban, so TESTING, whose glyph is
 taller than its word, no longer moves the name and Focus: by 0.5pt at the
 default size and 2pt at AX5 on the SE (at AX3, IDLE, BLOCKED and DONE moved
-them by 0.17pt too). VoiceOver hears nothing new: the badge and the mark are hidden from it,
-and only a new block is announced.
+them by 0.17pt too). VoiceOver hears nothing new: the badge and the mark are
+hidden from it, only a new block is announced, and the streak is not offered
+while the bar stands over it.
 
 ## The numbers
 
@@ -57,7 +77,7 @@ and only a new block is announced.
 |---|---|---|
 | Roll | 0.40 s, frame-clocked, at most 25 ms a frame | the same |
 | Roll sets off | a turn of the main actor after the pass that asks for it | in that pass |
-| Colours | 0.40 s | the same |
+| Colours, height, the name's size and the reading's line, into and out of BLOCKED | 0.40 s | the same, in the first half of the flight |
 | Phase mark | opacity [0, 0, p, p, 0] at [0, 0.18, 0.30, 0.45, 1.05] s, p = 0.55 (0.70 under Increase Contrast); never within 2 s of the last rise, nor while one shows | the same |
 | Turn mark | [s, s, 1, 0] at [0, 0.18, 0.28, 1.08] s, s what shows (0 at rest); full ink under Increase Contrast too; plays whatever the 2 s rule says, and starts it again | the landing mark: 0.74 s after the card sets off, 0.10 up, 0.80 down |
 | Reduce Motion | phase [0.55, 0.55, 0] at [0, 1.6, 2.0] s; turn [1, 1, 0] at [0, 2.7, 3.0] s | the same in place |
@@ -85,8 +105,8 @@ and only a new block is announced.
   played then, it would be news nobody saw happen. A row draws everything from
   when it goes until a turn after it is back (`drawsWhileAway`).
 - **A card is never cross-faded.** Whatever slides the list in an update, a
-  card the update also changes is drawn with no animation but its own roll and
-  ease, and a section's count is drawn; on the stacked board each card and each
+  card the update also changes is drawn with no animation but its own roll, ease
+  and opening, and a section's count is drawn; on the stacked board each card and each
   label slide as one piece.
 - **The hold has no second half.** Frames wait for a rolling reading as on the
   kanban, but nothing is in flight, so an update is never split and the demo

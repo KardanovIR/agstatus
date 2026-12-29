@@ -1,10 +1,17 @@
 # The iPad board as a kanban board
 
-Status: **prototype, on `claude/ipad-kanban`.** The kanban is the iPad's alone.
-The phone's card, on the iPhone's list, on an iPad narrow enough to show that
-list and on the iPad's stacked board, takes the kanban's reading and mark
-([Status changes on the iPhone](iphone-status-motion.md)). Android, the web and
-the server are unchanged.
+Status: **built, for the iOS release after 1.8.0.** The kanban is the iPad's
+alone. The phone's card, on the iPhone's list, on an iPad narrow enough to show
+that list and on the iPad's stacked board, takes the kanban's reading and mark
+([Status changes on the iPhone](iphone-status-motion.md)). The web's card has
+its own ([Status changes on the web board](web-status-motion.md)). The server is
+unchanged.
+
+It was drawn, tuned and tried on an iPad on 1.7.0's cards, and then brought to
+1.8.0's, on 2026-12-29. The owner's word on that: keep 1.8.0's neutral ground,
+and bring the kanban and its motion to it. So a card here is 1.8.0's card: only
+a blocked one is tinted, and a blocked one has a form of its own
+([Cards](#cards)). What was measured on 1.7.0's cards and not again says so.
 
 The owner, 2026-12-01: "Let's change the flow so it's going to be a kanban board
 of tasks by agents, cards should go from one state to another on iPad. on
@@ -88,8 +95,8 @@ gap 24, gutters 16.
 
 `store.sessions` is never reordered: it is the phone's order. The columns are a
 pure value resolved in the board's body and stored in `onChange`
-(`ColumnPlaces`), as `CardSides` is, and kept when a card leaves so that a
-refused dismissal puts it back.
+(`ColumnPlaces`), as `CardSides` is, and kept when a card leaves, so that one a
+list leaves out and the next brings back returns to its place.
 
 **What was weighed.** Replayed over real sessions, the mocked design (latest
 arrival on top in every column) shifts five to nine other cards for each finish
@@ -144,20 +151,30 @@ tertiary in tabular figures.
 ## The alarm
 
 The Needs you column is the alarm: its cards stand together at the top left,
-each with its own Focus button. **The needs-you bar shows only while a blocked
-card cannot be read without scrolling.** There is one alarm at a time: either
-you can see the card, or the bar tells you about it.
+each with its own button to bring its terminal to the front. **The needs-you bar
+shows only while a blocked card cannot be read without scrolling.** There is one
+alarm at a time: either you can see the card, or the bar tells you about it.
 
-So the bar names, and Show and Next bring, only the blocked cards that cannot
-be read: those of Needs you's first cards that are above the view, and of its
-last that are below it. It walks them in reading order, on from the card it
-brought last, and round. Its count is every blocked card. It says Next only for
-a card other than the one it brought last; that card, out of sight again and
-the only one, is Show. Otherwise the bar does what it does today (its words,
-its beat).
+So the bar names, and "Show session" and "Show next" bring, only the blocked
+cards that cannot be read: those of Needs you's first cards that are above the
+view, and of its last that are below it. It walks them in reading order, on from
+the card it brought last, and round. Its count is every blocked card. It says
+"Show next" only for a card other than the one it brought last; that card, out
+of sight again and the only one, is "Show session". Otherwise the bar does what
+it does on every board (its words, its beat).
 
 The band the bar would cover always counts as unreadable, whether or not it is
-showing, so the bar's own arrival can never change whether it is needed.
+showing, so the bar's own arrival can never change whether it is needed. Since
+1.8.0 the bar takes the streak's place, so that band is what the bar would cover
+of the cards' window, measured from the board's foot: all 44pt of it on a board
+with no streak, and 8pt over one at the default text size (`HiddenCards.band`).
+Counted as the whole bar over the streak too, a blocked card whose name stood
+just above the streak could not be read until the bar came, and could be once it
+had: the bar set off, turned back and then stood there in one frame.
+
+The streak stays where it is, under the bar, which rises over it and sinks from
+over it (`BoardFootRow`), on every iOS board. While the bar shows, VoiceOver is
+not offered the streak.
 
 While cards fly, a bar that would come out for a blocked card that has just
 gone out of view waits until they land, 0.72 s after the last one set off: the
@@ -173,15 +190,20 @@ blocked card, as before. Announcements do not change.
 
 ## Cards
 
-The phone's card keeps its layout, and since the iPhone's port it rolls and
-marks as the kanban's does. `LaneCard`, from the environment, switches on the
-kanban's two forms. Its default, `.none`, is the phone's card everywhere else.
+The phone's card keeps 1.8.0's layout, and it rolls, marks and opens as the
+kanban's does. `LaneCard`, from the environment, switches on the kanban's two
+forms. Its default, `.none`, is the phone's card everywhere else.
+
+**Colour is the alarm's.** Every card stands on the same neutral surface inside
+the same neutral edge, and says its state in its word, its glyph and their ink.
+Only a blocked card has a surface and an edge of its own. A stale card has
+neither.
 
 **Wide**, where a column is at least `minColumn` (340pt at the default text size,
 scaled). Padding 12 at the sides and 8 top and bottom.
 1. Text, 12pt, then a rail; both top-aligned, at least 50.5pt tall.
-   - Text: name (title3 semibold, three lines at most: a name takes the third
-     only where two beside the rail would cut it), 4, message (subheadline).
+   - Text: name (headline, three lines at most: a name takes the third only
+     where two beside the rail would cut it), 4, message (subheadline).
    - Rail: the state's glyph and word, 5, then Focus, drawn 32pt tall with a
      44pt touch area.
 2. Subagents, if any: 8, a rule in the card's edge colour, 2, then the rows and
@@ -198,14 +220,20 @@ scaled). Padding 12 at the sides and 8 top and bottom.
    the card's edges.
 4. Subagents, if any.
 
+**Blocked**, in either form, a card is 1.8.0's blocked card: its name a size
+larger (title3 semibold), then what it waits for in full across the whole card
+("Waiting for approval" over the command in monospace, or the question), the
+facts line, its subagents, and one button as wide as the card in place of Focus,
+"Bring to front on MacBook Pro". Its state stands where the form puts it.
+
 In both:
 - **The project** is first after the agent's mark, 12/semibold primary, on every
   card, even when it repeats the name. "No project" is tertiary. Cut in the
   middle, and only when it does not fit alone.
 - What gives way on the facts line: the machine, then "in web". A time and a
   token count are never cut.
-- **A message is one line**, so a new one never changes a card's height. A
-  blocked card's question is never cut at the standard sizes.
+- **A message is one line**, so a new one never changes a card's height. What a
+  blocked card waits for is never cut at the standard sizes.
 - A word that starts with a dash never breaks at its hyphens: "git push --" on
   one line and "force-with-lease" on the next reads as another command.
 - Stale: "no update for 14m" outlasts the token count where both do not fit.
@@ -218,7 +246,11 @@ In both:
 - History, the long-press menu, what Focus and Resume do and their outcomes,
   accessibility actions and Voice Control names are unchanged.
 
-**A wide card's name has three lines.** Beside the rail a name has about two
+**A wide card's name has three lines.** (Weighed and measured with every name in
+title3, as on 1.7.0's cards. A blocked card's still is. Any other card's is 3pt
+smaller since 1.8.0, so where a blocked card's name is whole, so is the same
+card's in every other state; `Lane.verifyNames` runs over both sizes.) Beside
+the rail a name has about two
 thirds of the width a narrow card gives it: 241pt against 347 on an 11-inch
 iPad in landscape. With two lines in both forms, a name the wide form cut was
 whole one text size up, where the cards turn narrow, so a reader who raised
@@ -244,9 +276,10 @@ across at the next size up (it turns the 11-inch narrow at the default size,
 every card on it 11pt taller).
 
 At the default size a wide card with a name of one line is 87pt tall, two lines
-107.5 and three 132.5; a narrow card is 98 and 123. A blocked card's question
-and a card's subagents add to that, and from xS to M narrow Focus's 44pt adds
-1.5 to 4pt.
+101 and three 123; a narrow card is 93.5 and 115.5. Blocked, waiting for approval
+of a command of one line, a wide card is 160.5 and 185.5, and a narrow one 203
+with a name of two lines and 188 with a name of one and its button's words on
+two. A card's subagents add to that.
 
 The usage screen and a session's history are unchanged.
 
@@ -279,13 +312,22 @@ one), neighbours that make room for it, and one mark where it lands.
   drawn in it is already 30% up (1.95pt higher, 0.9% larger, each shadow at
   30%), and the rest of its rise comes at its fastest at once, 1 − (1 − u)³ over
   the same 0.2 s, level at the top. It is set down as any other card is. A
-  blocked card's question is never cut, so the card can come a line taller (two
-  on portrait's narrow cards) over the card below it. Lifted from nothing, it
-  lay on that card's edge for some 60 ms before its shadow showed, and read as a
-  bump. With the head start the card below is in its shadow from the update's
-  own frame; measured in landscape, the overlap is 1.5pt and level by about 45
-  ms, where it was 2.5pt with no shadow for four frames and level only at 145
-  ms. Every other card's lift starts from nothing.
+  blocked card is the taller, so its lower edge comes down over the card below
+  it as it sets off. Lifted from nothing, it lay on that card for some 60 ms
+  before its shadow showed, and read as a bump (measured on 1.7.0's cards, which
+  came a line or two taller, in one frame). With the head start the card below
+  is in its shadow from the update's own frame. Every other card's lift starts
+  from nothing.
+- **Opening and closing:** a card on its way to Needs you opens into its blocked
+  form as it goes, some 75pt taller at the default size, and closes as it
+  leaves. Its lower edge goes from the one height to the other over the roll's
+  0.4 s and on its curve, so it has its size by half way through the flight,
+  while it is in the air over whatever stands there. Its words are laid
+  out once, where they will stand: they are uncovered, or covered, and never
+  move, cross-fade or wrap again on the way. Its name is drawn from the size it
+  had to the one it has. The columns are laid out for the card's whole height
+  from the first frame, so the cards it joins part once, by what it needs
+  (`Unfolding`, `keepsWholeRoom`).
 - **Travel:** a glide that starts from rest and never overshoots, its speed
   going as u²(1 − u)⁴ over 0.8 s. The curve is 24.4% of the way at 200 ms and
   half way at 291 ms. The simulator starts the animation's clock about 50 ms
@@ -294,11 +336,12 @@ one), neighbours that make room for it, and one mark where it lands.
   by about 0.75 s. A slow first frame of up to about 32 ms costs a 395pt carry
   less than a point (0.78pt); one of 48 ms costs it 2.5pt, and one of 70 ms
   7.1pt.
-- **Colour:** the card's surface and edge ease from the old state's to the new
-  one's over 0.4 s, and its reading, the state's glyph and word, rolls to the
-  new one on the same curve and clock (see [Status changes in
-  place](#status-changes-in-place)). Text is never cross-faded: old and new
-  words are never drawn over each other.
+- **Colour:** the card's surface and edge ease into blocked's and out of them
+  over 0.4 s, and its reading, the state's glyph and word, rolls to the new one
+  on the same curve and clock (see [Status changes in
+  place](#status-changes-in-place)). Between any other two states a card's
+  colours are the same. Text is never cross-faded: old and new words are never
+  drawn over each other.
 - **Room:** the column it joins parts ahead of it, from the top, each card a few
   milliseconds after the one above, so a gap narrows by 4.5pt at most (capped at
   150 ms). The one it leaves closes up together once the card has cleared, 0.12 s
@@ -345,14 +388,18 @@ one), neighbours that make room for it, and one mark where it lands.
   from a little smaller and higher. One that leaves fades in 0.12 s, and its gap
   starts to close at 0.25 s. If the update also carries a card, the one that
   leaves waits for it to land and then goes the same way (see below). Only a
-  card that cannot wait (a dismissal, a list or a fetch) or has already waited
-  once has its gap close with the carried cards, 0.12 s after the last one sets
-  off.
+  card that cannot wait (a list or a fetch) or has already waited once has its
+  gap close with the carried cards, 0.12 s after the last one sets off.
+- **Removing a card** asks first. The card then stays, under "Removing…", until
+  the server or the stream says it is gone, and goes as any other does; one the
+  server will not remove stays as it was. The demo, which has no server, takes a
+  quarter of a second.
 
 **Only what is live, and in front of the reader, moves.** A launch, a reconnect,
-a pull to refresh, a card put back, a rotation, a resize or a change of text size
-is drawn at once, whatever it changes. Several cards changing together start
-70 ms apart, Needs you's first (four steps at most).
+a pull to refresh, a rotation, a resize or a change of text size is drawn at
+once, whatever it changes, and so is what changes under a sheet or a question.
+Several cards changing together start 70 ms apart, Needs you's first (four steps
+at most).
 
 **Reduce Motion:** no travel, lift, arc, ripple or roll. The card is in its new
 place at once, whether it changed column or moved within one, and the mark on
@@ -379,9 +426,9 @@ with the usual stagger. The stream turns no card round in mid-air; it lands, and
 sets off again. Its usage, presence and acks are applied at once. They move no
 card, but can still cost a pass of the board mid-flight; the hook posts usage at
 most once every five minutes for each machine, and the limits panel can show a
-new agent's usage about a second before its card comes. A list, a fetch or a
-dismissal does not wait, and has what waits applied first, at once: a dismissal
-made while cards fly can turn one round in mid-air, which the glide allows for.
+new agent's usage about a second before its card comes. A removal the reader
+confirmed waits as the stream's own does. A list or a fetch does not wait, and
+has what waits applied first, at once.
 
 **One update never both moves a card and changes one that stays where it is**
 (the same column, the same side of the line between done and idle, the same
@@ -438,15 +485,14 @@ Most changes on a real board never move a card. Replayed over 16 transcripts,
 the hook's state rule gives 38 phase changes per agent per working hour, against
 19 column moves: with five agents, a change in place about every 20 seconds.
 Such a card's word changed in one frame and its surface eased between colours of
-nearly the same lightness. Planning to coding is a step of about 1% in
-luminance, coding to testing half that, and coding to WORKING none at all, since
-WORKING wears coding's colours. Nothing of that is seen from the corner of the
-eye.
+nearly the same lightness, a step of about 1% in luminance at most. Since 1.8.0
+its surface does not change at all. Nothing of that is seen from the corner of
+the eye.
 
 **The reading rolls.** The state's glyph and word turn over like the drum of an
 odometer: one rigid strip, the old reading over the new, rises one line in a
 window one line tall (the reading's line and 2pt either side, scaled with the
-text, in whole pixels), on the card's glide and over the colours' 0.4 s. The
+text, in whole pixels), on the card's glide and over the same 0.4 s. The
 readings stand one window apart, so the window always holds exactly one word's
 height of ink: all of one word, or the foot of the old one over the head of the
 new. No two words are ever drawn in one place, nothing blurs, and the window is
@@ -470,8 +516,9 @@ once. A roll, clipped to its line, does none of the three.
 **Then the edge is marked.** As the new reading lands (0.18 s after the change,
 when the roll is three quarters of its way), the card's edge rises to its new
 ink at 55%, is held for 0.15 s and eases back: 0.87 s in
-all, against the landing mark's full ink for 0.9 s. That nearly doubles the
-edge's luminance, where the landing mark triples it. It is drawn on the landing
+all, against the landing mark's full ink for 0.9 s. Over the neutral edge that is
+a contrast of 2.3 (idle) to 3.1 (done) to 1 with the edge at rest, where the
+landing mark is 4.4 to 6.6. It is drawn on the landing
 mark's own line, so a card has one mark at a time, and it is never red: a card
 that is blocked has always flown to Needs you, and is marked where it lands. It
 rises at most once in two seconds on a card, a landing included. A change that
@@ -484,9 +531,9 @@ Asked the other way, a landing mark long gone passed for one still showing: the
 first change in place in the seconds after a card landed (3 and 4 s after, in
 the simulator) had its roll and no mark, and under Reduce Motion nothing at all.
 Under Increase Contrast the
-edges are brighter and the same ink over them says less: the mark is 70%, the
-most it can be and still say less than a landing does (two thirds of the
-landing mark's step; a DEBUG table derives both from the palette).
+edges are brighter and the same ink over them says less: the mark is 70%, 1.6 to
+2.2 to 1, under two thirds of the step a landing makes there. A DEBUG table
+derives both from the palette.
 
 **Moves roll too.** A card that changes column, or is carried within one, rolls
 its reading as it lifts and is marked where it lands, not where it stood: one
@@ -517,8 +564,8 @@ simulator the cards it moves set off 38 to 84 ms after its first half, with no
 frame of either roll held more than 0.08pt but where the simulator dropped one.
 A tap on Focus or Resume asks about flights only.
 
-**When nothing rolls.** A launch, a reconnect, a list (a pull to refresh, a card
-put back), a rotation, a resize or a change of text size: the reading is drawn,
+**When nothing rolls.** A launch, a reconnect, a list (a pull to refresh, say), a
+rotation, a resize or a change of text size: the reading is drawn,
 a strip that was rolling goes in that pass, and a mark that was due goes with it.
 A list is drawn whatever it changes, a card's new state where it stands and its
 colours included: it is the board catching up, not news. So is a reconnect's
@@ -531,8 +578,14 @@ drawn, and a change the kanban would carry to another column is marked in full
 ink where the card stands, except a change into BLOCKED, which is left to the
 needs-you bar ([Status changes on the iPhone](iphone-status-motion.md)).
 
-**Measured,** in the 11-inch simulator at 60 Hz, -O with DEBUG on, from the
-update; the frame probes sit on the strip's own readings and on the mark's layer.
+**Measured** on 1.7.0's cards, in the 11-inch simulator at 60 Hz, -O with DEBUG
+on, from the update; the frame probes sit on the strip's own readings and on the
+mark's layer. The roll and the mark are the same on 1.8.0's cards but for the
+edge under the mark. On those, films of every kind of change were looked at frame
+by frame, in both orientations and under Reduce Motion, and a card going to
+Needs you among fifty was timed with the opening and without it, two runs each
+on a busy Mac: the frames that came more than 25 ms after the one before were 2
+a run without it (70 ms at worst), and 5 and 2 with it (60 ms).
 
 | | measured |
 |---|---|
@@ -569,7 +622,8 @@ keep in place.
 
 The order is the limits, the bar if it is showing, then one column at a time
 (heading, then its cards from the top, each followed by its controls), then the
-streak. The visible headings are fixed outside the scroll, so they are hidden
+streak, if the bar is not over it. The visible headings are fixed outside the
+scroll, so they are hidden
 from VoiceOver. The headings it reads stand in the Layout at the head of each
 column and count as headings.
 
