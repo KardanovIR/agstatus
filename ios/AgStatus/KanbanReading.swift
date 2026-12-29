@@ -108,11 +108,12 @@ enum ReadingMotion {
     static let markRise: TimeInterval = 0.12
     static let markHold: TimeInterval = 0.15
     static let markFall: TimeInterval = 0.60
-    /// How strong it is: the opacity of the new ink over the edge. That is
-    /// nearly twice the edge's luminance, where the landing mark gives three
-    /// times. Under Increase Contrast the edges are brighter, and the same
-    /// ink over them says less: the most it can say and stay the smaller
-    /// mark, two thirds of the landing mark's step (`KanbanReading.verify`).
+    /// How strong it is: the opacity of the new ink over the edge, which is
+    /// the same neutral line on every card but a blocked one. That is 2.3 to
+    /// 3.1:1 against the edge at rest, where the landing mark gives 4.4 to
+    /// 6.6. Under Increase Contrast the edge is brighter, and the same ink
+    /// over it says less: the most it can say and stay the smaller mark, two
+    /// thirds of the landing mark's step (`KanbanReading.verify`).
     static let markPeak: Float = 0.55
     static let markPeakIncreased: Float = 0.70
     /// One mark to a burst: a card's edge rises no sooner than this after it

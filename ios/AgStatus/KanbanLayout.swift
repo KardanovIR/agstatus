@@ -66,7 +66,7 @@ extension Session {
 
     /// Whether the kanban leaves the card where it is as it goes from `old`
     /// to this: the same column, the same side of the line between done and
-    /// idle, the same project, and the same session. A session dismissed on
+    /// idle, the same project, and the same session. A session removed on
     /// the server that posts again is made anew there, under its old id.
     ///
     /// Only what its own place follows from. Other cards can still move it up
@@ -126,6 +126,10 @@ enum LaneCard: Equatable, Sendable {
 /// How tall a kanban card draws a line of its name, and how tall a narrow
 /// card draws the line it opens with, its state's: one line of title3, and
 /// one of caption, which is the taller of that line's two sizes of text.
+///
+/// A name is title3 on a blocked card, which is the one the needs-you bar
+/// waits for. On any other it is headline, 3.5pt less a line at the default
+/// size: such a card is counted as cut that much before its name is.
 ///
 /// From the fonts and not from the board's text scale, which is title3's:
 /// caption grows faster, by half again at the largest standard size, where a
@@ -235,8 +239,8 @@ struct ColumnPlaces: Equatable {
         }
     }
 
-    /// Kept when a card leaves, as `CardSides` keeps them: a dismissal the
-    /// server refuses puts the card back where it was.
+    /// Kept when a card leaves, as `CardSides` keeps them: the same session
+    /// brought back by a list goes back where it was.
     private var places: [String: Place] = [:]
     private var arrivals = 0
     /// The cards' ids, column by column, top to bottom. Never their contents.
@@ -587,32 +591,43 @@ extension Lane {
     }
 
     /// How much of a name each form has room for: the lines it may take
-    /// (`LaneCard.nameLines`) times their width, over title3's size, so
-    /// that two text sizes compare. On the boards the design was drawn on,
-    /// and the newer 11-inch on its side, a larger text size never has
-    /// room for more of a name, and a wider board never for less.
+    /// (`LaneCard.nameLines`) times their width, over the size it is drawn
+    /// at, so that two text sizes compare: headline's, and title3's on a
+    /// blocked card. On the boards the design was drawn on, and the newer
+    /// 11-inch on its side, a larger text size never has room for more of a
+    /// name, and a wider board never for less.
     private static func verifyNames() {
-        typealias Size = (name: String, title3: CGFloat, rail: CGFloat?)
-        // title3's size, and the width of a wide card's rail, which is
-        // Focus's: measured on the cards in the simulator. No iPad has a
-        // column wide enough for a wide card at xxxL.
+        typealias Size = (name: String, title3: CGFloat, headline: CGFloat, mark: CGFloat, rail: CGFloat?)
+        // The two sizes; the size of the mark after a name, which says the
+        // card opens, taken for its width; and the width of a wide card's
+        // rail, which is Focus's: measured on the cards in the simulator. No
+        // iPad has a column wide enough for a wide card at xxxL.
         let sizes: [Size] = [
-            ("xS", 17, 81.5), ("S", 18, 85.5), ("M", 19, 89), ("L", 20, 94), ("xL", 22, 101.5), ("xxL", 24, 110.5),
-            ("xxxL", 26, nil),
+            ("xS", 17, 14, 11, 81.5), ("S", 18, 15, 11, 85.5), ("M", 19, 16, 11, 89), ("L", 20, 17, 11, 94),
+            ("xL", 22, 19, 13, 101.5), ("xxL", 24, 21, 15, 110.5), ("xxxL", 26, 23, 17, nil),
         ]
+        for blocked in [false, true] {
+            verifyNames(sizes.map { ($0.name, $0.title3, blocked ? $0.title3 : $0.headline, $0.mark, $0.rail) })
+        }
+    }
+
+    private static func verifyNames(
+        _ sizes: [(name: String, title3: CGFloat, drawn: CGFloat, mark: CGFloat, rail: CGFloat?)]
+    ) {
+        typealias Size = (name: String, title3: CGFloat, drawn: CGFloat, mark: CGFloat, rail: CGFloat?)
         func room(on width: CGFloat, at size: Size, besideRail lines: Int = LaneCard.wide.nameLines) -> CGFloat {
             let minColumn = BoardArrangement.minColumn * size.title3 / 20
             let form = LaneCard.resolve(column: column(in: width), minColumn: minColumn)
-            // Inside the card's sides, and on a wide card beside the rail
-            // and the gap before it.
-            var line = column(in: width) - 2 * Theme.Space.sm
-            guard form == .wide else { return CGFloat(form.nameLines) * line / size.title3 }
+            // Inside the card's sides and before the mark, and on a wide card
+            // beside the rail and the gap before it.
+            var line = column(in: width) - 2 * Theme.Space.sm - Theme.Space.xxs - size.mark
+            guard form == .wide else { return CGFloat(form.nameLines) * line / size.drawn }
             guard let rail = size.rail else {
                 assertionFailure("a wide card at \(size.name) on a board \(width) wide")
                 return 0
             }
             line -= Theme.Space.sm + rail
-            return CGFloat(lines) * line / size.title3
+            return CGFloat(lines) * line / size.drawn
         }
         func isKanban(_ width: CGFloat, at size: Size) -> Bool {
             BoardArrangement.resolve(width: width, minColumn: BoardArrangement.minColumn * size.title3 / 20) == .kanban
@@ -854,9 +869,9 @@ extension Lane {
         places = places.resolved(for: answered).resolved(for: board)
         assert(places.columns == [["b", "c"], ["a", "f"], ["e", "d"]] && places.lift(of: "b") > 0, "lifted")
 
-        // A dismissed card that the server refuses comes back to its place,
-        // from whichever column, and lifts over nothing: it is a card that
-        // was not there. The cards that stayed have not moved.
+        // A card a list leaves out and the next one brings back comes back to
+        // its place, from whichever column, and lifts over nothing: it is a
+        // card that was not there. The cards that stayed have not moved.
         for left in board {
             let without = board.filter { $0.id != left.id }
             let gone = places.resolved(for: without)
@@ -866,11 +881,12 @@ extension Lane {
             let back = gone.resolved(for: board)
             assert(back.columns == places.columns && back.lift(of: left.id) == 0, "\(left.id) is put back")
             assert(back.generation == places.generation + 2, "each a change of order")
-            // The store counts the putting back; a dismissal goes round it.
+            // The store counts a list that brings it back; a removal is a
+            // frame, and goes round the count.
             assert(SessionStore.movesCards(from: without, to: board) && moves(without), "both change the columns")
-            assert(SessionStore.changesCards(from: without, to: board), "and the putting back is counted")
+            assert(SessionStore.changesCards(from: without, to: board), "and the list that brings it back is counted")
         }
-        // One dismissed there, that then posts again, is another session
+        // One removed there, that then posts again, is another session
         // under the same id: the latest to arrive, and not lifted.
         let gone = places.resolved(for: board.filter { $0.id != "c" })
         var anew = board

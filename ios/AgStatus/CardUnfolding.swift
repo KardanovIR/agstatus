@@ -148,9 +148,61 @@ private extension EnvironmentValues {
 
 private struct Scaled: ViewModifier {
     @Environment(\.nameScale) private var scale
+    @State private var room = NameRoom.Width()
 
-    // About the corner both forms begin the name in.
-    func body(content: Content) -> some View { content.scaleEffect(scale, anchor: .topLeading) }
+    func body(content: Content) -> some View {
+        NameRoom(width: room) { content.modifier(NameSize(scale: scale, room: room)) }
+    }
+}
+
+/// A name and the width it is offered, which is as far as it may be drawn.
+private struct NameRoom: Layout {
+    /// Behind a lock, as `CardHeights` is.
+    final class Width: @unchecked Sendable {
+        private let lock = NSLock()
+        private var points: CGFloat = 0
+
+        var offered: CGFloat {
+            get { lock.withLock { points } }
+            set { lock.withLock { points = newValue } }
+        }
+    }
+
+    let width: Width
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(proposal) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        width.offered = proposal.width ?? bounds.width
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: proposal)
+    }
+
+    /// The name's own guides, its first line among them, which its row stands
+    /// it by, and none it does not have.
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout ()) -> CGFloat? {
+        subviews.first?.dimensions(in: proposal)[explicit: guide].map { bounds.minY + $0 }
+    }
+}
+
+/// A name at `scale` of its size, about the corner both forms begin it in.
+///
+/// Never past its room. A card that closes draws its name larger than it is
+/// laid out, and a long one ran under the state beside it, or over the line
+/// below: as much larger as the width it is offered and the gap under it
+/// allow, and no more. A name that fills its room is drawn as it will stand.
+private struct NameSize: GeometryEffect {
+    let scale: CGFloat
+    let room: NameRoom.Width
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        guard scale != 1, size.width > 0, size.height > 0 else { return ProjectionTransform() }
+        let most = min(room.offered / size.width, 1 + Theme.Space.xxs / size.height)
+        let drawn = min(scale, max(1, most))
+        return ProjectionTransform(CGAffineTransform(scaleX: drawn, y: drawn))
+    }
 }
 
 /// Off the kanban a blocked card's reading stands on its name's line, a few

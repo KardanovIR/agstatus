@@ -55,11 +55,11 @@ enum KanbanMotion {
     static let setDown: TimeInterval = 0.48
     /// A card going to Needs you is this far up already in the frame the
     /// update is drawn in, and goes on up from there at its fastest
-    /// (`quickRise`). Its question is never cut, so it can come a line
-    /// taller, over the gap under it and the edge of the card below, and
-    /// lifted from nothing it lay there for some 60 ms in the simulator
-    /// before its shadow showed: it read as the red card bumping into the
-    /// one below.
+    /// (`quickRise`). It opens as it goes, for its question and the button
+    /// under it (`Unfolding`): some 75pt taller at the default text size,
+    /// over the gap under it and the card below. Lifted from nothing, it lay
+    /// there for some 60 ms in the simulator before its shadow showed, and
+    /// read as the red card bumping into the one below.
     static let headStart: Double = 0.3
 
     /// Two shadows, as a thing held over a desk has: a close, tight one that
