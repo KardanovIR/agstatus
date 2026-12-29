@@ -65,8 +65,9 @@ struct Unfolding: Layout {
 
 /// How tall a card came out in each of its forms, and how far down it its
 /// reading stood, the last time it was laid out in it. Behind a lock: SwiftUI
-/// may call a Layout off the main thread.
-final class CardHeights: @unchecked Sendable {
+/// may call a Layout off the main thread. An object only to be made once
+/// (`SessionCardView.heights`).
+final class CardHeights: ObservableObject, @unchecked Sendable {
     /// One of the two, in both forms.
     private struct Pair {
         var open: CGFloat?
@@ -104,8 +105,11 @@ final class CardHeights: @unchecked Sendable {
         return (other - here) * Self.left(isOpen: isOpen, phase: phase)
     }
 
-    /// How much of the way into the form it is in is left.
-    static func left(isOpen: Bool, phase: Double) -> CGFloat { isOpen ? 1 - phase : phase }
+    /// How much of the way into the form it is in is left, and never more than
+    /// all of it or less than none. A pass that is drawn, in the middle of an
+    /// opening, sets the phase at once, and SwiftUI adds what is left of the
+    /// running animation to it all the same.
+    static func left(isOpen: Bool, phase: Double) -> CGFloat { min(max(isOpen ? 1 - phase : phase, 0), 1) }
 }
 
 // MARK: - What both forms draw

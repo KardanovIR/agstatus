@@ -22,13 +22,26 @@ struct SessionCardView: View {
     /// cards. The face carries the agent's mark (`agentMark`); the name goes
     /// into the card's label, which is what a screen reader hears.
     let agentName: String
+    /// How long the session waited, once it has stopped waiting: a line at the
+    /// foot of the card (`FocusStatusLine`).
+    ///
+    /// Handed in with the session it came with, and not read from the store
+    /// here. A List tells a row that the store has changed before it hands the
+    /// row its new session. So the card was laid out once with the new note
+    /// and its old state, a line taller than what stood on the screen, and
+    /// opened or closed from there: an answer after two minutes threw the list
+    /// 18pt down before the card began to close.
+    var beat: SessionStore.WaitBeat?
     /// Set by the board when the needs-you bar brings this card into view, so
     /// that VoiceOver lands on the card and not on the bar that was pressed.
     let jumpFocus: AccessibilityFocusState<JumpTarget?>.Binding
     /// Whether this pass may move anything (`MoveGate`).
     @Environment(\.easesColour) private var moves
-    /// What the card unfolds from (`Unfolding`).
-    @State private var heights = CardHeights()
+    /// What the card unfolds from (`Unfolding`). It publishes nothing, and is
+    /// a state object so that it is made once: Xcode 26 makes a class held in
+    /// `@State` anew with every copy of the card, and no two copies are then
+    /// alike, so that each of the board's passes would run every card's body.
+    @StateObject private var heights = CardHeights()
     /// The room between the agent's mark and the first fact, growing with
     /// the text as the mark does.
     @ScaledMetric(relativeTo: .caption) private var markGap: CGFloat = 4
@@ -237,7 +250,7 @@ struct SessionCardView: View {
             // it is prose — it changes length and would either squeeze the rail
             // or wrap to four words a line inside it. It takes no height when
             // there is nothing to say.
-            FocusStatusLine(session: session, host: session.host, now: now)
+            FocusStatusLine(session: session, host: session.host, beat: beat, now: now)
         }
         .padding(.horizontal, Theme.Space.sm)
         // A narrow kanban card opens with a line of small capitals, which
@@ -401,7 +414,7 @@ struct SessionCardView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             // Machine, when, how much — see `metaLine`. Under the subagents
-            // instead, while the card has any — see `card`.
+            // instead, while the card has any — see `words`.
             if session.subtasks == nil {
                 metaLine(now: now, stale: stale)
             }
@@ -421,7 +434,7 @@ struct SessionCardView: View {
     /// own pieces, with the facts across the whole card under both the text
     /// and the rail. Beside the rail, a line that now opens with the project
     /// had no room left for the machine. With subagents the facts follow
-    /// their rows, as in every form (`card`).
+    /// their rows, as in every form (`words`).
     ///
     /// One line of message, cut at its end: a message changes all day, and a
     /// card that changed height with it would move every card below it for no
@@ -433,7 +446,7 @@ struct SessionCardView: View {
     /// (`LaneCard.nameLines`).
     ///
     /// On a blocked card what it waits for runs across the whole card, under
-    /// the name and the reading, and Focus closes it (`card`). Both of those
+    /// the name and the reading, and Focus closes it (`words`). Both of those
     /// stay where they were, in the width the rail left them (`nameRow`).
     private func wideFace(now: Date, stale: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -477,7 +490,7 @@ struct SessionCardView: View {
     /// text size up nothing added to its height.
     ///
     /// On a blocked card what it waits for takes the lines it needs, the facts
-    /// stand under it, and Focus closes the card (`card`).
+    /// stand under it, and Focus closes the card (`words`).
     private func narrowFace(now: Date, stale: Bool) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.xxs) {
             stateLine(now: now, stale: stale)
@@ -557,7 +570,7 @@ struct SessionCardView: View {
 
     /// The room Focus stands in: its own face, laid out and unseen, so that
     /// it is Focus's size at every text size without a number to keep in
-    /// step. `card` lays the control itself over it, corner to corner.
+    /// step. `words` lays the control itself over it, corner to corner.
     ///
     /// The control cannot be in here. The content is one element to
     /// VoiceOver, its children ignored, and Focus would be ignored with them.
@@ -959,17 +972,23 @@ struct SessionCardView: View {
     }
 
     private func timeText(now: Date, stale: Bool) -> some View {
-        Text(Self.relativeTime(from: session.updatedDate, to: now))
-            .monospacedDigit()
+        clocked(Self.relativeTime(from: session.updatedDate, to: now))
             .foregroundStyle(stale ? Theme.textSecondary : Theme.textTertiary)
-            .fixedSize()
     }
 
     private func staleWords(now: Date) -> some View {
-        Text("no update for \(Self.age(from: session.updatedDate, to: now))")
-            .monospacedDigit()
+        clocked("no update for \(Self.age(from: session.updatedDate, to: now))")
             .foregroundStyle(Theme.textSecondary)
+    }
+
+    /// Words the clock changes, drawn as they change. The board's own slide
+    /// for another card reaches every card in its pass, and "6m" and "7m"
+    /// stood over each other for as long as it took.
+    private func clocked(_ words: String) -> some View {
+        Text(words)
+            .monospacedDigit()
             .fixedSize()
+            .transaction(value: words) { $0.animation = nil }
     }
 
     /// What this session has spent. Tabular figures: it ticks in place as the
@@ -1209,6 +1228,11 @@ struct SessionCardView: View {
         }
         .unfolds(ReadingShift(phase: blocked ? 1 : 0, isOpen: blocked, heights: heights).ignoredByLayout(),
                  moves: moves)
+        // A blocked card's content runs under the word, and a tap on it opens
+        // the history, as one beside it does. In the rail nothing lies under
+        // it, and a tap it let through would go to the nearest thing that
+        // answers, which is Focus (`tapArea`).
+        .allowsHitTesting(!blocked)
     }
 
     /// What state the session is in: its glyph and its word, in the state's
@@ -1512,7 +1536,7 @@ private struct FocusControl: View {
     /// blocked card, it is one piece. A kanban card otherwise places its two
     /// buttons apart, so that neither's touch area reaches the other's: Focus
     /// in the room left for it, and Resume on a line of its own
-    /// (`SessionCardView.card`).
+    /// (`SessionCardView.words`).
     enum Part {
         case whole(FocusForm)
         case focus(FocusForm)
@@ -1710,6 +1734,9 @@ private struct FocusStatusLine: View {
     @Environment(\.laneCard) private var lane
     let session: Session
     let host: Host?
+    /// How long this session waited, once it has stopped waiting
+    /// (`SessionCardView.beat`).
+    let beat: SessionStore.WaitBeat?
     let now: Date
 
     private var name: String { host.map { store.machineLabel(for: $0) } ?? "" }
@@ -1719,8 +1746,10 @@ private struct FocusStatusLine: View {
     /// What stands above the line. A narrow kanban card's Focus hangs 4pt
     /// below the text, so there the line starts 8 down, 4 clear of Focus.
     /// Right under a kanban card's Resume it needs nothing: the button brings
-    /// 6pt of its own.
+    /// 6pt of its own. A blocked card closes with its wide button on every
+    /// board, Resume over it, and the line stands under that.
     private var lead: CGFloat {
+        if session.displayStatus == .blocked { return Theme.Space.xxs }
         if lane != .none && state?.resumeOffered == true { return 0 }
         return lane == .narrow ? Theme.Space.xs : Theme.Space.xxs
     }
@@ -1735,12 +1764,6 @@ private struct FocusStatusLine: View {
         guard let lastSeen = machine.lastSeenDate else { return "\(name) is offline" }
         return "\(name) is offline (\(SessionCardView.relativeTime(from: lastSeen, to: now)))"
     }
-
-    /// How long this session waited, once it has stopped waiting. Never on
-    /// the kanban. The note arrives with the change that moves the card to
-    /// another column and goes with the next, so the card would land a line
-    /// too tall and then shrink, moving every card below it for no news.
-    private var beat: SessionStore.WaitBeat? { lane == .none ? store.beats[session.id] : nil }
 
     var body: some View {
         Group {
@@ -1763,8 +1786,11 @@ private struct FocusStatusLine: View {
         }
         .font(.caption)
         .padding(.top, lead)
+        // Not on the beat. It comes and goes with the card's state, whose
+        // words are drawn at once, where they will stand (`Unfolding`):
+        // animated, "Unseen for 41m" would cross-fade into "Waited 3m" on its
+        // way up over them.
         .motion(.snappy, value: state)
-        .motion(.snappy, value: beat)
         .accessibilityElement(children: .combine)
         // Said aloud as it lands. The cursor is on the Focus button, or on
         // the card for its Bring to front action, not on this line: the other

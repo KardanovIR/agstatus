@@ -417,11 +417,14 @@ struct RollingReading<Cell: View>: View {
                     .id(strip.epoch)
                 }
             }
-            .onChange(of: reading) { _, reading in
+            .onChange(of: reading) { old, reading in
                 var next = strip
                 let rolled = next.receive(reading, rolls: rolls(strip.going, to: reading), at: CardFlights.now)
                 quietly { strip = next }
-                if rolled { flights?.turn(for: ReadingMotion.landed) }
+                // A card opens and closes in the roll's own time, also where
+                // its word is drawn (`Unfolding`).
+                let unfolds = change == .rolled && (old.state == .blocked) != (reading.state == .blocked)
+                if rolled || unfolds { flights?.turn(for: ReadingMotion.landed) }
             }
             // A pass that is drawn takes a strip with it: a list, a
             // reconnect, the board turned or its text resized, a return to

@@ -873,6 +873,12 @@ struct BoardView: View {
             // (`MoveGate`): a list is drawn, and Reduce Motion slides nothing
             // (`moves` is false under it).
             .animation(slides ? .snappy : nil, value: order)
+            // And what the stream says next waits for the slide, as it does
+            // for a rolling reading. A List gives no row a new height while it
+            // slides, so a card that was blocked just after another arrived
+            // opened in its old row, over its neighbours, and the rows then
+            // jumped to where they belonged.
+            .onChange(of: order) { if slides { turns.turn(for: Self.slide) } }
             .safeAreaInset(edge: .bottom) {
                 if showsPushTip {
                     pushTip
@@ -891,7 +897,10 @@ struct BoardView: View {
     /// project these cards are. Where the heads cannot be pinned they are the
     /// first row, and scroll away.
     private func sectionList(_ plan: BoardPlan) -> some View {
-        List {
+        // Read here, where the board reads its sessions, so that a card's new
+        // state and its note come to its row together (`SessionCardView.beat`).
+        let beats = store.beats
+        return List {
             if plan.headsScroll {
                 // A section of its own, without a header, so the first
                 // project's label is flush under it as it is under pinned
@@ -912,7 +921,7 @@ struct BoardView: View {
             ForEach(plan.sections) { section in
                 Section {
                     ForEach(section.sessions) { session in
-                        row(session)
+                        row(session, beat: beats[session.id])
                     }
                 } header: {
                     // A plain list pins its section headers by itself. What it
@@ -941,8 +950,8 @@ struct BoardView: View {
         .settles(on: plan.shape)
     }
 
-    private func row(_ session: Session) -> some View {
-        reportsLanding(card(session)
+    private func row(_ session: Session, beat: SessionStore.WaitBeat?) -> some View {
+        reportsLanding(card(session, beat: beat)
                            // As on the kanban: whatever moves the list in an
                            // update, a card it also changes is never
                            // cross-faded from its old words to its new.
@@ -985,7 +994,8 @@ struct BoardView: View {
     /// scrolls with its section; the bar has already named the project, and
     /// the card its agent.
     private func stackedBoard(_ plan: BoardPlan) -> some View {
-        ScrollView {
+        let beats = store.beats
+        return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if plan.headsScroll {
                     leadingHeads(plan)
@@ -1009,7 +1019,7 @@ struct BoardView: View {
                         // Two sides that each keep their cards — see CardSides.
                         HStack(alignment: .top, spacing: BoardArrangement.cardGap) {
                             ForEach(CardSides.Side.allCases, id: \.self) { side in
-                                cardStack(plan.sides.cards(section.sessions, on: side), in: section.key)
+                                cardStack(plan.sides.cards(section.sessions, on: side), in: section.key, beats: beats)
                                     .frame(width: plan.side, alignment: .top)
                             }
                         }
@@ -1089,7 +1099,11 @@ struct BoardView: View {
                     .heads(count.lane)
             }
             ForEach(store.sessions) { session in
-                card(session)
+                // With no note of how long it waited. The note arrives with
+                // the change that moves the card to another column and goes
+                // with the next, so the card would land a line too tall and
+                // then shrink, moving every card below it for no news.
+                card(session, beat: nil)
                     // Whatever moves the board in an update, a card it also
                     // changes is never cross-faded from its old words to its
                     // new. A move has its own mark (`travels`), but the
@@ -1152,6 +1166,10 @@ struct BoardView: View {
 
     private static let scrollBottom: CGFloat = 18
 
+    /// How long the list slides for a card that comes or goes (`scrollChrome`),
+    /// from the update to its rows standing where they belong.
+    private static let slide: TimeInterval = 0.5
+
     /// The board's own coordinates: from the pinned heads to the foot, over
     /// the bottom safe area.
     private static let space = NamedCoordinateSpace.named("board")
@@ -1183,7 +1201,8 @@ struct BoardView: View {
     /// Laid out by `DrawnSide`, which stacks the cards as a VStack of that
     /// spacing would and keeps the top edge it gives each one (`CardTops`):
     /// where a card is drawn is what the reading order follows.
-    private func cardStack(_ sessions: [Session], in section: ProjectKey) -> some View {
+    private func cardStack(_ sessions: [Session], in section: ProjectKey,
+                           beats: [String: SessionStore.WaitBeat]) -> some View {
         // What a laid-out side reports to, made once and kept with the edges
         // (`cardsMoved`). Like Magic Tap's action it keeps what it reads and
         // the one count it writes, not the board (`BarPress` says why).
@@ -1195,7 +1214,7 @@ struct BoardView: View {
         return DrawnSide(spacing: BoardArrangement.cardGap - Self.cardLead, section: section,
                          ids: sessions.map(\.id), tops: cardTops) {
             ForEach(sessions) { session in
-                card(session)
+                card(session, beat: beats[session.id])
                     .transaction(value: session) { $0.animation = nil }
                     .marksEdge(in: session.displayStatus)
                     .padding(.top, Self.cardLead)
@@ -1223,11 +1242,11 @@ struct BoardView: View {
         }
     }
 
-    private func card(_ session: Session) -> some View {
+    private func card(_ session: Session, beat: SessionStore.WaitBeat?) -> some View {
         // Its own agent's name, from the session: a section mixes agents, so
         // the card is the one thing that can say whose it is.
         SessionCardView(session: session, agentName: UsageInfo.displayName(for: session.source),
-                        jumpFocus: $jumpFocus)
+                        beat: beat, jumpFocus: $jumpFocus)
             .overlay {
                 // A ring only where one is news: the card the bar just
                 // brought into view. Neutral ink — a green ring on a card

@@ -1256,9 +1256,9 @@ extension Lane {
         // there, nor in the update that brings the reader back.
         assert(!draw(gate(inFront: false, lists: 1)) && !draw(gate(inFront: false, lists: 1)), "under a screen")
         assert(!draw(gate(lists: 1)) && draw(gate(lists: 1)), "and on the way back")
-        // A pull to refresh, or a card put back, on a live stream. A frame in
-        // the same update is drawn with it, and the next one moves. A list
-        // that changed no card is not counted, so it holds nothing back.
+        // A pull to refresh on a live stream. A frame in the same update is
+        // drawn with it, and the next one moves. A list that changed no card
+        // is not counted, so it holds nothing back.
         assert(!draw(gate(lists: 2)) && draw(gate(lists: 2)), "a list, then a live frame")
         assert(!draw(gate(lists: 4)) && draw(gate(lists: 4)), "two lists in one update")
         // Turned, resized, or in another text size, with a frame in the same

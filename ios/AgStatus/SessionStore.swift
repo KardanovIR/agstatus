@@ -191,7 +191,7 @@ final class SessionStore {
     @ObservationIgnored private(set) var standingBlocks = StandingBlocks()
 
     /// How many times a list has changed the board's cards: a snapshot, a
-    /// fetch, a card put back, a seed. That is the board catching up, not
+    /// fetch, a seed. That is the board catching up, not
     /// news, so whatever a list changes is drawn at once (`MoveGate`): the
     /// cards it moves, and the ones it changes where they stand, whose
     /// readings would otherwise roll and whose edges would be marked, as a
@@ -778,8 +778,10 @@ final class SessionStore {
 
     private func removeFromBoard(_ id: String) {
         sessions.removeAll { $0.id == id }
-        removing[id] = nil
-        removalQueue.removeAll { $0.sessionID == id }
+        // Only where they hold it. Every card reads `removing`, and the board
+        // the queue, and either is told of a change that changed nothing.
+        if removing[id] != nil { removing[id] = nil }
+        if removalQueue.contains(where: { $0.sessionID == id }) { removalQueue.removeAll { $0.sessionID == id } }
         setFocus(id, nil)
         statusSince[id] = nil
         beats[id] = nil
@@ -1551,8 +1553,8 @@ final class SessionStore {
 /// take an update or two more: the cards it leaves where they are first,
 /// then the cards it moves, and a card that leaves once those have landed.
 ///
-/// Times are `CardFlights.now`'s. With no flights, which is everywhere but on
-/// the kanban, the landing is 0 and nothing ever waits.
+/// Times are `CardFlights.now`'s. Off the kanban nothing flies, and what waits
+/// waits only for a rolling reading (`CardFlights.settles`).
 struct HeldFrames {
     /// One thing the stream says.
     enum Change {

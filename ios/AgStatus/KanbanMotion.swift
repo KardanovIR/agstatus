@@ -56,10 +56,10 @@ enum KanbanMotion {
     /// A card going to Needs you is this far up already in the frame the
     /// update is drawn in, and goes on up from there at its fastest
     /// (`quickRise`). It opens as it goes, for its question and the button
-    /// under it (`Unfolding`): some 75pt taller at the default text size,
-    /// over the gap under it and the card below. Lifted from nothing, it lay
-    /// there for some 60 ms in the simulator before its shadow showed, and
-    /// read as the red card bumping into the one below.
+    /// under it (`Unfolding`): some 75 to 95pt taller at the default text
+    /// size, over the gap under it and the card below. Lifted from nothing,
+    /// it lay there for some 60 ms in the simulator before its shadow showed,
+    /// and read as the red card bumping into the one below.
     static let headStart: Double = 0.3
 
     /// Two shadows, as a thing held over a desk has: a close, tight one that
@@ -701,9 +701,9 @@ struct KanbanColumns<Content: View>: View {
 ///   stream was down is played back on the way in. A launch has no earlier
 ///   gate, and a reconnect brings its cards and the live stream in one update;
 /// - no list has changed a card between the two (`SessionStore.listChanges`):
-///   a pull to refresh, or a card put back, arrives on a live stream and is
-///   still the board catching up, whether it moves a card or changes one
-///   where it stands. A frame that lands in the same update is drawn with it;
+///   a pull to refresh arrives on a live stream and is still the board
+///   catching up, whether it moves a card or changes one where it stands. A
+///   frame that lands in the same update is drawn with it;
 /// - the board has the same shape in both: turned, resized or in another
 ///   text size, every card is re-cut, and that is drawn (`settles`).
 struct MoveGate<Shape: Equatable>: Equatable {
@@ -760,12 +760,14 @@ final class CardFlights {
     /// Whether anything is in flight, as of now.
     var inFlight: Bool { Self.now < landing }
 
-    /// When the last card's reading to roll has landed (`RollingReading`), by
-    /// `now`. Only the store waits for it: a rolling card has not moved, so
-    /// a tap on its Focus brings the right window forward.
+    /// When the last card's reading to roll has landed (`RollingReading`), or
+    /// the list has slid for the last card to come or go
+    /// (`BoardView.scrollChrome`), by `now`. Only the store waits for it: a
+    /// rolling card has not moved, so a tap on its Focus brings the right
+    /// window forward.
     private(set) var turning: TimeInterval = 0
 
-    /// A card's reading has set off, and lands in `seconds`.
+    /// A card's reading has set off, or the list has, and lands in `seconds`.
     func turn(for seconds: TimeInterval) {
         turning = max(turning, Self.now + seconds)
     }
@@ -896,9 +898,9 @@ private struct Travels: ViewModifier {
                     .accessibilityHidden(true)
             }
             // INSIDE the group: the card's own contents take no part in a
-            // move. Its words, tint, badge and height all change in the same
-            // update as its column; animated, the old and new message are
-            // drawn over each other (the group alone does not stop that).
+            // move. Its words, colours, badge and height all change in the
+            // same update as its column; animated, the old and new message
+            // are drawn over each other (the group alone does not stop that).
             //
             // Asked of the mark, not of anything the card knows. Keyed on
             // the card's own slot, the OTHER cards that update changed —
@@ -907,7 +909,9 @@ private struct Travels: ViewModifier {
             // stripped too: the card is full height at once and the cards
             // under it slide over its rows.
             //
-            // Its colours ease all the same, from inside this (`eases`).
+            // What the card animates by itself goes on all the same, from
+            // inside this: its colours (`eases`), its height (`Unfolding`),
+            // the size of its name (`NameGrowth`) and its reading.
             .transaction { if $0.cardMove != .none { $0.animation = nil } }
             // How it comes, and what it is in the air: each on an animation of
             // its own. In here, because a scale or an offset outside the
