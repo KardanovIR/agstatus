@@ -819,7 +819,9 @@ private struct EasesColourKey: EnvironmentKey {
     static let defaultValue = false
 }
 
-private extension EnvironmentValues {
+extension EnvironmentValues {
+    /// Whether what this pass changes about a card may move: its colours
+    /// (`eases`), and its height (`Unfolding`).
     var easesColour: Bool {
         get { self[EasesColourKey.self] }
         set { self[EasesColourKey.self] = newValue }
@@ -914,6 +916,9 @@ private struct Travels: ViewModifier {
             .modifier(Shadowed(raised: lift, flight: lift))
             .modifier(Raised(raised: lift, flight: lift).ignoredByLayout())
             .transaction { $0.raise(after: launch, headStart: toNeedsYou) }
+            // Outside all that is drawn at the card's size, its mark and its
+            // shadow too, and as tall as it is once it has unfolded.
+            .keepsWholeRoom()
             .padding(.top, lead)
             // OUTSIDE the transaction: this is what moves. SwiftUI animates
             // the position of each text and shape by itself, from the

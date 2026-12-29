@@ -25,6 +25,10 @@ struct SessionCardView: View {
     /// Set by the board when the needs-you bar brings this card into view, so
     /// that VoiceOver lands on the card and not on the bar that was pressed.
     let jumpFocus: AccessibilityFocusState<JumpTarget?>.Binding
+    /// Whether this pass may move anything (`MoveGate`).
+    @Environment(\.easesColour) private var moves
+    /// What the card unfolds from (`Unfolding`).
+    @State private var heights = CardHeights()
     /// The room between the agent's mark and the first fact, growing with
     /// the text as the mark does.
     @ScaledMetric(relativeTo: .caption) private var markGap: CGFloat = 4
@@ -77,8 +81,7 @@ struct SessionCardView: View {
         // — at launch, or after a change they all read, such as the text size
         // — tick together. Crossing into stale shows up to 30 s late.
         TimelineView(.periodic(from: .now, by: 30)) { context in
-            // Measured again only when it changes (`MeasuredOnce`).
-            MeasuredOnce { card(now: context.date) }
+            card(now: context.date)
         }
         .disabled(store.removing[session.id] != nil)
         .overlay {
@@ -112,9 +115,34 @@ struct SessionCardView: View {
         }
     }
 
+    /// The card's words and controls, on its surface and inside its edge, which
+    /// open and close around them as it is blocked and answered (`Unfolding`).
     private func card(now: Date) -> some View {
         let stale = isStale(at: now)
-        return VStack(alignment: .leading, spacing: 0) {
+        return Unfolding(phase: blocked ? 1 : 0, isOpen: blocked, heights: heights) {
+            // Measured again only when it changes (`MeasuredOnce`), and so not
+            // in the frames of an unfolding.
+            MeasuredOnce { words(now: now, stale: stale) }
+                // They do not move: only the card does.
+                .transaction(value: blocked) { $0.animation = nil }
+        }
+        .animation(moves ? ReadingMotion.animation : nil, value: blocked)
+        // Every card keeps a state glyph and word. Reserve the tinted
+        // surface and edge for the work that needs a response.
+        .background { surface(stale: stale) }
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
+        .overlay { edge(stale: stale) }
+        // A stale card stays legible at full strength. The question
+        // mark and the “no update” time explain its state.
+        //
+        // Crossing into stale is the board's own clock passing a line, not
+        // news from the agent, so it is drawn and never animated: whatever
+        // animation the update arrived in is dropped.
+        .transaction(value: stale) { $0.animation = nil }
+    }
+
+    private func words(now: Date, stale: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
             if lane != .none {
                 // Focus lies over the room the content leaves for it
                 // (`focusRoom`), so like the rail's it is outside the
@@ -156,7 +184,7 @@ struct SessionCardView: View {
                 // gesture covers the column it belongs to and nothing else, so it
                 // cannot reach across and swallow the button's tap the way the old
                 // full-card NavigationLink overlay did.
-                CardRail(isAcross: blocked, gap: Theme.Space.sm, spacing: Theme.Space.xs) {
+                CardRail(isAcross: blocked, gap: Theme.Space.sm, spacing: Theme.Space.xs, heights: heights) {
                     content(now: now, stale: stale)
                     reading(stale: stale)
                     if session.host != nil && !blocked {
@@ -221,18 +249,6 @@ struct SessionCardView: View {
         // fills it is rounded up to the next pixel, and without a least width
         // of 0 the card came out that much wider than its neighbours.
         .frame(minWidth: lane == .none ? nil : 0, maxWidth: .infinity, alignment: .leading)
-        // Every card keeps a state glyph and word. Reserve the tinted
-        // surface and edge for the work that needs a response.
-        .background { surface(stale: stale) }
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
-        .overlay { edge(stale: stale) }
-        // A stale card stays legible at full strength. The question
-        // mark and the “no update” time explain its state.
-        //
-        // Crossing into stale is the board's own clock passing a line, not
-        // news from the agent, so it is drawn and never animated: whatever
-        // animation the update arrived in is dropped.
-        .transaction(value: stale) { $0.animation = nil }
     }
 
     /// Whether the card waits for an answer: the one state that takes a tint,
@@ -281,6 +297,7 @@ struct SessionCardView: View {
     /// the four: joined back into one chain, they fail CI's build.
     private func content(now: Date, stale: Bool) -> some View {
         let column = face(now: now, stale: stale)
+            .unfolds(NameGrowth(phase: blocked ? 1 : 0, isOpen: blocked, growth: nameGrowth), moves: moves)
             .onTapGesture { openSession(SessionRoute(sessionId: session.id)) }
 
         // One element, built rather than combined, and read in the order the
@@ -420,7 +437,7 @@ struct SessionCardView: View {
     /// stay where they were, in the width the rail left them (`nameRow`).
     private func wideFace(now: Date, stale: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            CardRail(isAcross: blocked, gap: Theme.Space.sm, spacing: Self.railGap) {
+            CardRail(isAcross: blocked, gap: Theme.Space.sm, spacing: Self.railGap, heights: heights) {
                 VStack(alignment: .leading, spacing: blocked ? Theme.Space.xs : Theme.Space.xxs) {
                     if blocked {
                         nameRow(lines: lane.nameLines, stale: stale)
@@ -1023,6 +1040,13 @@ struct SessionCardView: View {
                 .foregroundStyle(Theme.textTertiary)
                 .accessibilityHidden(true)
         }
+        .growsWithCard()
+    }
+
+    /// How much larger a blocked card's name is, in the reader's text size.
+    private var nameGrowth: CGFloat {
+        ReadingMetrics.font(.title3, size: typeSize, bold: false).pointSize
+            / ReadingMetrics.font(.headline, size: typeSize, bold: false).pointSize
     }
 
     /// A blocked card's name beside the room its reading stands in, which
@@ -1183,6 +1207,8 @@ struct SessionCardView: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
         }
+        .unfolds(ReadingShift(phase: blocked ? 1 : 0, isOpen: blocked, heights: heights).ignoredByLayout(),
+                 moves: moves)
     }
 
     /// What state the session is in: its glyph and its word, in the state's
@@ -1415,6 +1441,9 @@ private struct CardRail: Layout {
     let gap: CGFloat
     /// Between the reading and the control.
     let spacing: CGFloat
+    /// Told where the reading stands, which is where it comes from in the
+    /// other form (`ReadingShift`).
+    let heights: CardHeights
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let rail = rail(subviews)
@@ -1430,6 +1459,7 @@ private struct CardRail: Layout {
         // Where the words say, or level with their top.
         var top = bounds.minY
         if isAcross, let kept = subviews[0].dimensions(in: room)[explicit: VerticalAlignment.reading] { top += kept }
+        heights.readingStands(top - bounds.minY, isOpen: isAcross)
         let across = ProposedViewSize(width: rail.width, height: nil)
         subviews[1].place(at: CGPoint(x: bounds.maxX, y: top), anchor: .topTrailing, proposal: across)
         if subviews.count > 2 {
