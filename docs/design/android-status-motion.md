@@ -1,16 +1,15 @@
 # Status changes on the Android board
 
-Status: **on `claude/android-status-motion`**, cut from master after the web's
-change of state went live, so that it can go out on its own. The Android
-board's card, its list and the needs-you bar. The server, iOS, the web, the
-landing page and the docs page are unchanged.
+Status: **built, for the next Android release.** The Android board's card, its
+list and the needs-you bar. The server, the landing page and the docs page did
+not change with it.
 
-The iPad's kanban marks every change of state with motion (`claude/ipad-kanban`,
-`docs/design/ipad-kanban.md`), the iPhone's card takes the same reading and mark
-where it stands (`claude/iphone-status-motion`,
-`docs/design/iphone-status-motion.md`), and the web's card does too
-(`web-status-motion.md`). Android's card switched its colours and its word in
-one frame; the list slid its cards on 1.6.5's springs for every change of
+The iPad's kanban marks every change of state with motion ([The iPad board as a
+kanban board](ipad-kanban.md)), the iPhone's card takes the same reading and
+mark where it stands ([Status changes on the iPhone](iphone-status-motion.md)),
+and the web's card does too ([Status changes on the web
+board](web-status-motion.md)). Android's card switched its colours and its word
+in one frame; the list slid its cards on 1.6.5's springs for every change of
 layout, a reconnect's snapshot and a turn of the phone included; and the bar
 expanded for whatever brought a block. It now takes the iPhone's and the web's
 reading and mark, and moves only for news the reader sees arrive.

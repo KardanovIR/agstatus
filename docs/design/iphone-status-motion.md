@@ -2,9 +2,10 @@
 
 Status: **built, for the iOS release after 1.8.0.** The phone's card: the list
 every iPhone draws, and an iPad in Split View; and the iPad's stacked board, at
-the accessibility sizes where the kanban does not fit. The web's card has its
-own ([Status changes on the web board](web-status-motion.md)). The server is
-unchanged.
+the accessibility sizes where the kanban does not fit. The web's card and
+Android's have their own ([Status changes on the web
+board](web-status-motion.md), [on the Android board](android-status-motion.md)).
+The server is unchanged.
 
 It was made on 1.7.0's card and brought to 1.8.0's on 2026-12-29. There only a
 blocked card is tinted, and a blocked card says all of what it waits for and

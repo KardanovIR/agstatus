@@ -3,9 +3,10 @@
 Status: **built, for the iOS release after 1.8.0.** The kanban is the iPad's
 alone. The phone's card, on the iPhone's list, on an iPad narrow enough to show
 that list and on the iPad's stacked board, takes the kanban's reading and mark
-([Status changes on the iPhone](iphone-status-motion.md)). The web's card has
-its own ([Status changes on the web board](web-status-motion.md)). The server is
-unchanged.
+([Status changes on the iPhone](iphone-status-motion.md)). The web's card and
+Android's have their own ([Status changes on the web
+board](web-status-motion.md), [on the Android board](android-status-motion.md)).
+The server is unchanged.
 
 It was drawn, tuned and tried on an iPad on 1.7.0's cards, and then brought to
 1.8.0's, on 2026-12-29. The owner's word on that: keep 1.8.0's neutral ground,

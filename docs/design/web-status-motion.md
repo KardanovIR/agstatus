@@ -1,18 +1,18 @@
 # Status changes on the web board
 
-Status: **on `claude/web-status-motion`**, cut from Release 1.7.0 so that it
-can go live on its own. The web board's card, in the grid on a wide window and
-in the one column at 560 px and narrower. The server, iOS, Android, the landing
-page, the tokens, `shell.css` and the docs page are unchanged.
+Status: **live since 2026-12-09.** The web board's card, in the grid on a wide
+window and in the one column at 560 px and narrower. It went live on its own,
+cut from Release 1.7.0: the server, iOS, Android, the landing page, the tokens,
+`shell.css` and the docs page did not change with it.
 
-The iPad's kanban marks every change of state with motion (Status changes in
-place, in `claude/ipad-kanban`'s `docs/design/ipad-kanban.md`), and the
-iPhone's card takes the same reading and mark where it stands
-(`claude/iphone-status-motion`'s `docs/design/iphone-status-motion.md`). The
-web's card lifted its edge for 900 ms on every change, BLOCKED included, eased
-its surface and changed its word in one frame; and every load and reconnect
-rose its cards and labels in and slid the needs-you bar up. It now takes the
-iPhone's reading and mark, and moves only for news the reader sees arrive.
+The iPad's kanban marks every change of state with motion ([Status changes in
+place](ipad-kanban.md#status-changes-in-place)), and the iPhone's card takes
+the same reading and mark where it stands ([Status changes on the
+iPhone](iphone-status-motion.md)). The web's card lifted its edge for 900 ms on
+every change, BLOCKED included, eased its surface and changed its word in one
+frame; and every load and reconnect rose its cards and labels in and slid the
+needs-you bar up. It now takes the iPhone's reading and mark, and moves only
+for news the reader sees arrive.
 
 One rule keeps it sturdy: the card's markup and classes always hold the state
 it is in, and every animation runs from the old look to that. A motion lost to
