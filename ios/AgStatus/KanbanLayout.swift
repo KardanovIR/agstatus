@@ -267,9 +267,10 @@ struct ColumnPlaces: Equatable {
         let arrived = sessions.enumerated()
             .filter { places[$0.element.id]?.holds($0.element) != true }
             .sorted { a, b in
-                a.element.updatedAt == b.element.updatedAt
-                    ? a.offset > b.offset
-                    : a.element.updatedAt < b.element.updatedAt
+                // Two statements. As one expression it was too much for the
+                // type-checker of Xcode 26.
+                if a.element.updatedAt == b.element.updatedAt { return a.offset > b.offset }
+                return a.element.updatedAt < b.element.updatedAt
             }
         // The cards on the board that may have moved within their column: one
         // that arrived again where it was, and one in progress filed under

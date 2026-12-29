@@ -1250,11 +1250,12 @@ enum KanbanReading {
             return after.lift(of: id) != before.lift(of: id)
         }
         let inProgress: Set<DisplayStatus> = [.planning, .coding, .testing, .working]
+        let over: Set<DisplayStatus> = [.done, .idle]
         for from in DisplayStatus.allCases {
             for to in DisplayStatus.allCases where to != from {
                 let alone = carries([card("a", from)], "a", to: to)
-                let stays = inProgress.contains(from) && inProgress.contains(to)
-                    || [from, to].allSatisfy { $0 == .done || $0 == .idle }
+                let working = inProgress.contains(from) && inProgress.contains(to)
+                let stays = working || (over.contains(from) && over.contains(to))
                 assert(alone != stays, "\(from) to \(to) alone: \(stays ? "in place" : "carried")")
                 // Red never changes in place, so no reading mark is red.
                 assert(!stays || (from != .blocked && to != .blocked), "\(from) to \(to): blocked flies")
