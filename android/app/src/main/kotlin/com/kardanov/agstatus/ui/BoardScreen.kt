@@ -139,6 +139,8 @@ import com.kardanov.agstatus.ProjectSections
 import com.kardanov.agstatus.SessionStore
 import com.kardanov.agstatus.Theme
 import com.kardanov.agstatus.agentHeads
+import com.kardanov.agstatus.contrastMore
+import com.kardanov.agstatus.rememberAnimatorScale
 import com.kardanov.agstatus.rememberReduceMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -171,13 +173,37 @@ internal fun BoardScreen(
     onOpenPair: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val sessions by store.sessions.collectAsState()
+    // The board's frames, applied on its own frame clock with each card's
+    // motion (BoardMotions): the sessions, their subagent rows, and whether
+    // the frame is news the reader saw arrive. It judges a card stale by the
+    // clock the list draws staleness with (StaleClock), and a card the list's
+    // last layout did not show as out of view: its change was not seen.
+    val staleClock = remember { StaleClock() }
+    val listState = rememberLazyListState()
+    val motions = remember(store) {
+        BoardMotions(
+            store.frame.value,
+            staleNow = staleClock::now,
+            inView = { listState.layoutInfo.visibleItemsInfo.mapTo(HashSet()) { it.key } },
+        )
+    }
+    val animatorScale = rememberAnimatorScale()
+    val motionContext = LocalContext.current
+    LaunchedEffect(motions) {
+        motions.run(store.frame) {
+            MotionSense(scale = animatorScale.floatValue, contrastMore = { contrastMore(motionContext) })
+        }
+    }
+    val sessions = motions.shown.sessions
+    val live = motions.live
     val usage by store.usage.collectAsState()
     val connection by store.connection.collectAsState()
     val board by store.board.collectAsState()
-    val machines by store.machines.collectAsState()
-    val focus by store.focus.collectAsState()
-    val subtaskSlots by store.subtaskSlots.collectAsState()
+    // Focus statuses and presence come with the frame, so a line that comes or
+    // goes takes the list's springs only when it is news (SessionStore.showFocus).
+    val focus = motions.shown.focus
+    val machines = motions.shown.machines
+    val subtaskSlots = motions.shown.subtaskSlots
 
     val isDemo = connection == SessionStore.Connection.DEMO
     val boardGone = connection == SessionStore.Connection.BOARD_GONE
@@ -207,7 +233,6 @@ internal fun BoardScreen(
 
     // Built on every frame from the flat list, never stored.
     val sections = remember(sessions) { ProjectSections.of(sessions) }
-    val listState = rememberLazyListState()
 
     // The one move between sections, out of No project as a session's first
     // real folder arrives, is drawn, not animated: a card gliding the length
@@ -579,6 +604,7 @@ internal fun BoardScreen(
                 NeedsYouBar(
                     reading = reading.takeUnless { boardGone },
                     reduceMotion = reduceMotion,
+                    moves = live,
                     beats = store.beats,
                     onPress = pressBar,
                     modifier = Modifier
@@ -651,7 +677,12 @@ internal fun BoardScreen(
                         onRefresh = refresh,
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        val now by rememberTickingClock(30_000L)
+                        val clock = rememberTickingClock(30_000L)
+                        DisposableEffect(clock) {
+                            staleClock.source = clock
+                            onDispose { staleClock.source = null }
+                        }
+                        val now by clock
                         val touchMode = LocalInputModeManager.current.inputMode == InputMode.Touch
                         CompositionLocalProvider(LocalBringIntoViewSpec provides underLabel) {
                             LazyColumn(
@@ -722,6 +753,7 @@ internal fun BoardScreen(
                                                 .listMotion(
                                                     item = this,
                                                     moves = !reduceMotion && section.key !in drawnInPlace,
+                                                    live = motions,
                                                     fadesOut = false,
                                                 )
                                                 .onSizeChanged { labelHeight.px = it.height },
@@ -784,7 +816,7 @@ internal fun BoardScreen(
                                         SwipeToDismissBox(
                                             state = dismissState,
                                             modifier = Modifier
-                                                .listMotion(item = this, moves = !reduceMotion && session.id !in drawnInPlace)
+                                                .listMotion(item = this, moves = !reduceMotion && session.id !in drawnInPlace, live = motions)
                                                 .padding(bottom = if (session.id == last) SECTION_GAP else CARD_GAP),
                                             enableDismissFromStartToEnd = false,
                                             enableDismissFromEndToStart = true,
@@ -812,6 +844,7 @@ internal fun BoardScreen(
                                                 subtaskLedger = subtaskSlots[session.id],
                                                 onCommand = { type -> store.sendCommand(session.id, type) },
                                                 onOpenHistory = { subtaskId -> onOpenHistory(session.id, subtaskId) },
+                                                motion = motions[session.id],
                                                 modifier = Modifier
                                                     .jumpRing(ring)
                                                     .then(takesFocus)
@@ -947,19 +980,26 @@ private fun ReadInTurn(turn: Float, content: @Composable () -> Unit) {
 /**
  * A card's or a label's motion in the list: 1.6.5's springs, or none at all
  * where [moves] is false — animations off, or the one move between sections,
- * which is drawn. [fadesOut] false lets an item go at once.
+ * which is drawn. [fadesOut] false lets an item go at once. Each spring runs
+ * only in the layout pass of a frame that is news the reader saw arrive
+ * ([BoardMotions.springs]); any other pass places the item at once, a turn of
+ * the phone or a change of width included. Decided as the spring starts, so
+ * a frame's being news or not recomposes and measures nothing.
  */
-private fun Modifier.listMotion(item: LazyItemScope, moves: Boolean, fadesOut: Boolean = true): Modifier {
+private fun Modifier.listMotion(item: LazyItemScope, moves: Boolean, live: BoardMotions, fadesOut: Boolean = true): Modifier {
     val modifier = this
     return with(item) {
         if (moves) {
             modifier.animateItem(
-                fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                placementSpec = spring(
-                    stiffness = Spring.StiffnessMediumLow,
-                    visibilityThreshold = IntOffset.VisibilityThreshold,
+                fadeInSpec = WhenLive(spring(stiffness = Spring.StiffnessMediumLow), live),
+                placementSpec = WhenLive(
+                    spring(
+                        stiffness = Spring.StiffnessMediumLow,
+                        visibilityThreshold = IntOffset.VisibilityThreshold,
+                    ),
+                    live,
                 ),
-                fadeOutSpec = if (fadesOut) spring(stiffness = Spring.StiffnessMediumLow) else null,
+                fadeOutSpec = if (fadesOut) WhenLive(spring(stiffness = Spring.StiffnessMediumLow), live) else null,
             )
         } else {
             modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = null)
@@ -1434,6 +1474,19 @@ private fun ExitDemoButton(label: String, onExit: () -> Unit, modifier: Modifier
     }
 }
 
+/**
+ * The clock the list draws staleness with, lent to the board's holder so it
+ * judges a card stale by the same clock (BoardMotions' staleNow). It ticks
+ * every 30 s while the list is composed, and only then, as it always has: an
+ * empty board runs no timer. With no list there is no card to judge, and the
+ * device's own clock stands in.
+ */
+private class StaleClock {
+    var source: State<Long>? = null
+
+    fun now(): Long = source?.value ?: System.currentTimeMillis()
+}
+
 /** A clock that ticks on a fixed period so cards can restate "5m ago". */
 @Composable
 private fun rememberTickingClock(periodMillis: Long): State<Long> {
@@ -1445,4 +1498,19 @@ private fun rememberTickingClock(periodMillis: Long): State<Long> {
         }
     }
     return clock
+}
+
+/** [spec] in the layout pass of a frame that is news the reader saw arrive; in any other pass the item is placed at once. */
+private data class WhenLive<T>(
+    private val spec: androidx.compose.animation.core.FiniteAnimationSpec<T>,
+    private val motions: BoardMotions,
+) : androidx.compose.animation.core.FiniteAnimationSpec<T> {
+    override fun <V : androidx.compose.animation.core.AnimationVector> vectorize(
+        converter: androidx.compose.animation.core.TwoWayConverter<T, V>,
+    ): androidx.compose.animation.core.VectorizedFiniteAnimationSpec<V> =
+        if (motions.springs) {
+            spec.vectorize(converter)
+        } else {
+            androidx.compose.animation.core.snap<T>().vectorize(converter)
+        }
 }
