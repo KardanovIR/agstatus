@@ -363,34 +363,40 @@ struct BoardView: View {
             .accessibilityElement(children: .contain)
             .accessibilitySortPriority(1)
 
-            // The board's one alarm takes the streak's place,
-            // only while something is blocked (`NeedsYouBar`). Outside the
-            // scroll view, so whatever the reader has scrolled to, it stays
-            // in view.
-            NeedsYouSlot(face: bar,
-                         lines: plan.compactHeight ? .one : plan.wide ? .oneOrTwo : .two,
-                         beats: barBeats,
-                         inFront: shownInFront,
-                         stage: plan.barStage,
-                         onPress: barAction)
-                .equatable()
-                // Before the cards, though it is drawn below them.
-                .accessibilitySortPriority(2)
-
-            // Pinned under the list rather than inside it: the streak is
-            // about the board, not about any card, and a row that scrolled
-            // away with the sessions would be a different claim. It enters
-            // from the bottom the way the heads enter from the top, so the
-            // two pieces of board-level chrome behave as a pair.
-            //
-            // Absent until the first fetch lands, and absent again if it
-            // fails — `days > 0` covers both. A streak is ambient; an
-            // apology where a number should be is worse than silence.
-            if bar == nil && store.streak.days > 0 && store.connection != .boardGone {
-                StreakBar(streak: store.streak)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            BoardFootRow {
+                // Pinned under the list rather than inside it: the streak is
+                // about the board, not about any card, and a row that
+                // scrolled away with the sessions would be a different claim.
+                // It enters from the bottom the way the heads enter from the
+                // top, so the two pieces of board-level chrome behave as a
+                // pair.
+                //
+                // Absent until the first fetch lands, and absent again if it
+                // fails — `days > 0` covers both. A streak is ambient; an
+                // apology where a number should be is worse than silence.
+                if store.streak.days > 0 && store.connection != .boardGone {
+                    StreakBar(streak: store.streak)
+                        // Under the bar there is nothing of it to read.
+                        .accessibilityHidden(bar != nil)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                // The board's one alarm takes the streak's place, only while
+                // something is blocked (`NeedsYouBar`). Outside the scroll
+                // view, so whatever the reader has scrolled to, it stays in
+                // view.
+                NeedsYouSlot(face: bar,
+                             lines: plan.compactHeight ? .one : plan.wide ? .oneOrTwo : .two,
+                             beats: barBeats,
+                             inFront: shownInFront,
+                             stage: plan.barStage,
+                             onPress: barAction)
+                    .equatable()
+                    // Before the cards, though it is drawn below them.
+                    .accessibilitySortPriority(2)
             }
-        }, while: alarm != nil)
+        }
+        // Its foot is where the bar stands (`HiddenCards.band`).
+        .coordinateSpace(Self.space), while: alarm != nil)
         .settles(on: plan.shape)
         // A head gaining or losing a limit window, which changes its height:
         // it grows with the cards under it moving together, rather than
@@ -1107,12 +1113,12 @@ struct BoardView: View {
             .movesCards(when: plan.places.generation, cues: plan.places.cues,
                         isLive: plan.isLive, moves: plan.moves, flights: flights)
         let line = plan.laneCard.nameLine(CardLines(typeSize, pixel: displayScale))
-        // The window ends above the bar while it shows.
-        let band = plan.showsBar && plan.needsYou != nil ? 0 : NeedsYou.barHeight
         // The board's one observer of which cards can be read: the columns,
         // which the scroll view moves as one piece (`CardSight`).
         let seen = moving.onGeometryChange(for: CardSight.Reading.self) { [sight] columns in
-            sight.look(at: columns.bounds(of: .scrollView), line: line, band: band)
+            let window = columns.bounds(of: .scrollView)
+            let band = HiddenCards.band(of: window, on: columns.bounds(of: Self.space))
+            return sight.look(at: window, line: line, band: band)
         } action: { [sight] _ in
             sight.recount()
         }
@@ -1145,6 +1151,10 @@ struct BoardView: View {
     }
 
     private static let scrollBottom: CGFloat = 18
+
+    /// The board's own coordinates: from the pinned heads to the foot, over
+    /// the bottom safe area.
+    private static let space = NamedCoordinateSpace.named("board")
 
     /// How far below the top edge a jump leaves the card it brought there:
     /// the gap that separates a card from what is above it.
@@ -3099,9 +3109,9 @@ private struct NeedsYouSlot: View, Equatable {
                 NeedsYouBar(face: shown, lines: lines, beats: beats, onPress: onPress)
                     .fixedSize(horizontal: false, vertical: true)
                     .modifier(Lowered(share: lowered))
-                    // From behind the streak, which is drawn after it. It
-                    // goes by `lowered`, and so is simply taken away once it
-                    // is all the way down.
+                    // Over the streak, which stands still under it
+                    // (`BoardFootRow`). It goes by `lowered`, and so is simply
+                    // taken away once it is all the way down.
                     .transition(.asymmetric(insertion: .modifier(active: Lowered(share: 1), identity: Lowered(share: 0)),
                                             removal: .identity))
             }
@@ -3151,19 +3161,19 @@ private struct NeedsYouSlot: View, Equatable {
 /// only, as an offset that layout never sees.
 ///
 /// Its travel is its own height and the strip under it that its ground
-/// reaches into, the bottom safe area where the bar is the last thing on the
-/// board (34pt under a phone's home indicator, 20pt on a phone held sideways
-/// and on an iPad, none over the streak), so all the way down it is off the
-/// screen, ground and all (`BarTravel.length`). Its own height alone left its
-/// top in that strip: on a board with no streak each leave ended with the
-/// bar's red edge and its alarm line, '1 BLOCKED … Show', standing under the
-/// home indicator until the spring came to rest, 220 to 260 ms on a 6.9" and
-/// a 13" simulator, and then gone in one frame, where nothing was blocked any
-/// more; and each arrival and beat started with that line already there.
-/// Taken the rest of the way, the bar is gone from the screen before it is
-/// taken away, and the turn-round of a leave is the same one move. Ended
-/// sooner instead, at the spring's logical end, it would still have stood
-/// there, if not as long, and still gone in one frame.
+/// reaches into, the bottom safe area (34pt under a phone's home indicator,
+/// 20pt on a phone held sideways and on an iPad, none on a phone with a Home
+/// button), so all the way down it is off the screen, ground and all
+/// (`BarTravel.length`). Its own height alone left its top in that strip: on
+/// a board with no streak each leave ended with the bar's red edge and its
+/// alarm line, '1 BLOCKED … Show', standing under the home indicator until
+/// the spring came to rest, 220 to 260 ms on a 6.9" and a 13" simulator, and
+/// then gone in one frame, where nothing was blocked any more; and each
+/// arrival and beat started with that line already there. Taken the rest of
+/// the way, the bar is gone from the screen before it is taken away, and the
+/// turn-round of a leave is the same one move. Ended sooner instead, at the
+/// spring's logical end, it would still have stood there, if not as long, and
+/// still gone in one frame.
 ///
 /// Never above, because there SwiftUI stops drawing the ground under the
 /// home indicator. A background reaches into the safe area only while the
@@ -3172,16 +3182,16 @@ private struct NeedsYouSlot: View, Equatable {
 /// transform alike, the 34pt under a phone's home indicator (20pt on an
 /// iPad) is not drawn at all and shows the page, though layout still puts
 /// the bar where it was and reports the same inset (0.18pt up on a 6.9"
-/// simulator, 0.26pt on a 13" iPad; 0.15 and 0.24 drew it). The bar is the
-/// last thing on a board with no streak, so the ground it draws there is
-/// the strip's. .snappy overshoots by 0.63% of a move: 0.35pt above its
-/// place for the phone's 56pt bar, more than half a pixel for about 190 ms
-/// from 410 ms into a beat, and 0.28pt for the iPad's 44pt bar, for about
-/// 70 ms. So at 0a6fd33 every beat blinked the strip, 10, 5 and 12 frames
-/// in the audit's three recordings on the phone and 4, 1 and 4 on the iPad,
-/// and arrivals did for a frame on the phone. Held at its place instead
-/// (`BarTravel.below`), the bar runs .snappy's own curve until it gets
-/// there, and leaves out only the overshoot, about a device pixel.
+/// simulator, 0.26pt on a 13" iPad; 0.15 and 0.24 drew it). The bar stands
+/// on the board's lower edge, so the ground it draws there is the strip's.
+/// .snappy overshoots by 0.63% of a move: 0.35pt above its place for the
+/// phone's 56pt bar, more than half a pixel for about 190 ms from 410 ms into
+/// a beat, and 0.28pt for the iPad's 44pt bar, for about 70 ms. So at 0a6fd33
+/// every beat blinked the strip, 10, 5 and 12 frames in the audit's three
+/// recordings on the phone and 4, 1 and 4 on the iPad, and arrivals did for a
+/// frame on the phone. Held at its place instead (`BarTravel.below`), the bar
+/// runs .snappy's own curve until it gets there, and leaves out only the
+/// overshoot, about a device pixel.
 private struct Lowered: ViewModifier, Animatable {
     var share: CGFloat
 
@@ -3435,6 +3445,41 @@ private struct NeedsYouStyle: ButtonStyle {
                 SpringKeyframe(0.0, spring: .snappy)
             }
             .contentShape(Rectangle())
+    }
+}
+
+// MARK: - The board's foot
+
+/// The board's foot: the streak, and over it the needs-you bar, which takes
+/// its place.
+///
+/// Both stand on the board's lower edge, and the foot is as tall as the bar
+/// while there is one and as the streak otherwise. So the bar rises over the
+/// streak and sinks from over it, and the streak never moves. Taken away as
+/// the bar set off, it went in one frame and left the foot empty for the
+/// quarter of a second the bar took to come, and came back over the bar as
+/// the bar began to leave.
+///
+/// The bar covers all of the streak: it is at least as tall at every standard
+/// text size, by 8pt at the default one and by less than a point at xxxL. At
+/// the accessibility sizes a bar of one line is 2pt shorter, and there the
+/// streak stands 2pt lower under it, never above the foot's top edge.
+private struct BoardFootRow: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) }
+        // The bar is the last of them, and is there, of no height, while it
+        // does not show (`NeedsYouSlot`).
+        let bar = sizes.last?.height ?? 0
+        return CGSize(width: proposal.width ?? sizes.map(\.width).max() ?? 0,
+                      height: bar > 0 ? bar : sizes.first?.height ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let asked = ProposedViewSize(width: bounds.width, height: nil)
+        for subview in subviews {
+            let top = bounds.maxY - subview.sizeThatFits(asked).height
+            subview.place(at: CGPoint(x: bounds.minX, y: max(bounds.minY, top)), proposal: asked)
+        }
     }
 }
 

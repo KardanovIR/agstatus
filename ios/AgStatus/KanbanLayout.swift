@@ -482,11 +482,25 @@ struct HiddenCards: Equatable, Sendable {
     /// Each column's, in order.
     let columns: [Edges]
 
+    /// The part of the window's foot that the needs-you bar would cover. The
+    /// bar stands on the board's foot and takes the streak's place, and the
+    /// window ends above whichever is there: so all of the bar's height on a
+    /// board with no streak, only what it is taller by over one, and nothing
+    /// while it shows. Both are in the columns' coordinates.
+    ///
+    /// Taken from where things are, and not from whether the bar shows. The
+    /// bar's whole height was counted over the streak's too, and then the
+    /// streak went as the bar came: a blocked card in that much of the
+    /// window's foot could not be read until the bar came, and could be once
+    /// it had, so the bar set off, turned back and then stood there at once.
+    static func band(of window: CGRect?, on board: CGRect?) -> CGFloat {
+        guard let window, let board else { return NeedsYou.barHeight }
+        return max(0, window.maxY - (board.maxY - NeedsYou.barHeight))
+    }
+
     /// `tops` are each column's cards' top edges, `line` the first line of a
     /// card's name from its top edge, and `window` what the scroll view
-    /// shows. `band` is the part of the window's foot that the bar would
-    /// cover: nothing while the bar is showing, as the window already ends
-    /// above it.
+    /// shows, `band` of it at its foot being where the bar would stand.
     init(tops: [[CGFloat]], line: Span, window: Span, band: CGFloat) {
         let free = Span(top: window.top, bottom: window.bottom - band)
         blocked = tops.first.map { Self.edges($0, line: line, window: free) } ?? Edges()
@@ -1128,20 +1142,37 @@ extension Lane {
         // and for no other: the reader can see one there until the bar comes.
         let inBand = HiddenCards(tops: [[640], [640], []], line: line, window: window, band: 44)
         assert(inBand.blocked == below && inBand.columns[0].isEmpty && inBand.columns[1].isEmpty, "in the band")
-        // So whatever is scrolled where, what the blocked cards need is the
-        // same with the bar away, the window whole and its band counted, as
-        // with the bar there and the window ending above it.
+        // Whatever stands at the board's foot, that band ends where the bar
+        // would: all of it in the window on a board with no streak, what the
+        // streak leaves of it over one, and none under the bar itself.
+        let board = CGRect(x: 0, y: 130, width: 1162, height: 589.5)
+        func shown(over foot: CGFloat) -> CGRect {
+            CGRect(x: 0, y: board.minY, width: 371.5, height: board.height - foot)
+        }
         let bar = NeedsYou.barHeight
+        assert(HiddenCards.band(of: shown(over: 0), on: board) == bar
+               && HiddenCards.band(of: shown(over: 36), on: board) == bar - 36
+               && HiddenCards.band(of: shown(over: bar), on: board) == 0
+               && HiddenCards.band(of: shown(over: bar + 20), on: board) == 0, "where the bar would stand")
+        // So whatever is scrolled where, and over a streak or none, what the
+        // blocked cards need is the same with the bar away as with the bar
+        // there in the streak's place.
         for form in [LaneCard.wide, .narrow] {
             // One size up, as the card draws it.
             let line = form.nameLine(CardLines(name: 26.5, state: 17))
             let tops: [[CGFloat]] = [[8, 119.25, 230.5, 341.75, 453, 564.5, 676, 787.5], [], []]
+            func blocked(over foot: CGFloat, scrolled offset: CGFloat) -> HiddenCards.Edges {
+                let board = board.offsetBy(dx: 0, dy: offset - board.minY)
+                let window = CGRect(x: 0, y: offset, width: 371.5, height: board.height - foot)
+                return HiddenCards(tops: tops, line: line, window: Span(top: window.minY, bottom: window.maxY),
+                                   band: HiddenCards.band(of: window, on: board)).blocked
+            }
             for offset in stride(from: CGFloat(0), through: 900, by: 0.5) {
-                let away = HiddenCards(tops: tops, line: line, window: Span(top: offset, bottom: offset + 553.5),
-                                       band: bar)
-                let there = HiddenCards(tops: tops, line: line,
-                                        window: Span(top: offset, bottom: offset + 553.5 - bar), band: 0)
-                assert(away.blocked == there.blocked, "the bar changed whether it is needed, scrolled \(offset)")
+                let there = blocked(over: bar, scrolled: offset)
+                for streak in [0, 35.5, 43.5] {
+                    assert(blocked(over: streak, scrolled: offset) == there,
+                           "the bar changed whether it is needed, scrolled \(offset) over \(streak)")
+                }
             }
         }
     }

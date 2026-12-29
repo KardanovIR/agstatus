@@ -1143,10 +1143,10 @@ enum BarTravel {
     }
 
     /// The whole way down: the bar's own height, and the strip under it that
-    /// its ground reaches into, the bottom safe area where the bar is the
-    /// last thing on the board (34pt under a phone's home indicator, 20pt on
-    /// a phone held sideways and on an iPad) and none over the streak. So at
-    /// the far end of its travel the bar, ground and all, is off the screen.
+    /// its ground reaches into, the bottom safe area (34pt under a phone's
+    /// home indicator, 20pt on a phone held sideways and on an iPad, none on
+    /// a phone with a Home button). So at the far end of its travel the bar,
+    /// ground and all, is off the screen.
     static func length(height: CGFloat, strip: CGFloat) -> CGFloat {
         height + strip
     }
@@ -2553,7 +2553,7 @@ extension BoardArrangement {
         assert(BarTravel.below(0.4) == 0.4, "below its place, the spring's own share")
         assert(BarTravel.below(1) == 1, "all the way down")
         assert(BarTravel.length(height: 56, strip: 34) == 90, "a phone's bar goes past the home indicator's strip")
-        assert(BarTravel.length(height: 44, strip: 0) == 44, "over the streak, its own height")
+        assert(BarTravel.length(height: 44, strip: 0) == 44, "with no strip under it, its own height")
     }
 
     /// Every board the rules have to hold on: the six widths and the
