@@ -11,7 +11,8 @@ It was drawn, tuned and tried on an iPad on 1.7.0's cards, and then brought to
 1.8.0's, on 2026-12-29. The owner's word on that: keep 1.8.0's neutral ground,
 and bring the kanban and its motion to it. So a card here is 1.8.0's card: only
 a blocked one is tinted, and a blocked one has a form of its own
-([Cards](#cards)). What was measured on 1.7.0's cards and not again says so.
+([Cards](#cards)). Heights and contrasts here are of 1.8.0's cards. Times and
+frame counts were measured on 1.7.0's, except where 1.8.0 is named.
 
 The owner, 2026-12-01: "Let's change the flow so it's going to be a kanban board
 of tasks by agents, cards should go from one state to another on iPad. on
@@ -223,8 +224,9 @@ scaled). Padding 12 at the sides and 8 top and bottom.
 **Blocked**, in either form, a card is 1.8.0's blocked card: its name a size
 larger (title3 semibold), then what it waits for in full across the whole card
 ("Waiting for approval" over the command in monospace, or the question), the
-facts line, its subagents, and one button as wide as the card in place of Focus,
-"Bring to front on MacBook Pro". Its state stands where the form puts it.
+facts line, its subagents (over the facts line on a wide card, as in every other
+state), and one button as wide as the card in place of Focus, "Bring to front on
+MacBook Pro". Its state stands where the form puts it.
 
 In both:
 - **The project** is first after the agent's mark, 12/semibold primary, on every
@@ -242,7 +244,8 @@ In both:
   too tall and then shrink.
 - Resume, where it is offered, has a 44pt line of its own at the foot of the
   card, leading, above the outcome line, so that its touch area never
-  overlaps Focus's.
+  overlaps Focus's. On a blocked card it stands over the wide button, at the
+  trailing edge, as it does off the kanban.
 - History, the long-press menu, what Focus and Resume do and their outcomes,
   accessibility actions and Voice Control names are unchanged.
 
@@ -276,7 +279,7 @@ across at the next size up (it turns the 11-inch narrow at the default size,
 every card on it 11pt taller).
 
 At the default size a wide card with a name of one line is 87pt tall, two lines
-101 and three 123; a narrow card is 93.5 and 115.5. Blocked, waiting for approval
+101 and three 123; a narrow card is 94.5 and 116.5. Blocked, waiting for approval
 of a command of one line, a wide card is 160.5 and 185.5, and a narrow one 203
 with a name of two lines and 188 with a name of one and its button's words on
 two. A card's subagents add to that.
@@ -319,7 +322,7 @@ one), neighbours that make room for it, and one mark where it lands.
   is in its shadow from the update's own frame. Every other card's lift starts
   from nothing.
 - **Opening and closing:** a card on its way to Needs you opens into its blocked
-  form as it goes, some 75pt taller at the default size, and closes as it
+  form as it goes, some 75 to 95pt taller at the default size, and closes as it
   leaves. Its lower edge goes from the one height to the other over the roll's
   0.4 s and on its curve, so it has its size by half way through the flight,
   while it is in the air over whatever stands there. Its words are laid
@@ -434,17 +437,17 @@ has what waits applied first, at once.
 (the same column, the same side of the line between done and idle, the same
 project and the same session). A card that stays is drawn at once, while the
 cards under a moving one go down only as it clears, so a card that grew by two
-subagent rows (65pt) as another moved covered the card under it for 0.31 to
-0.39 s. So of what waited, the frames of the cards that stay come first, in an
-update of their own that moves nothing and is drawn at once with the cards under
-them, and the frames that move cards come in the next update, once the board has
-drawn the first, 25 to 85 ms later in the simulator. They are the rest of the
-same update, so they do not wait for a reading the first half set rolling: their
-pass comes as that roll sets off, from rest. Held for it, a card going to Needs
-you set off a third of a second late, and its pass stopped the rolling word
-1 to 2.5pt short of its place. Each card's frames stay together and in the order
-they came, so the board ends as it would have. While the two halves are apart,
-whatever arrives waits behind them.
+subagent rows (65pt on 1.7.0's cards, 97 on 1.8.0's) as another moved covered
+the card under it for 0.31 to 0.39 s. So of what waited, the frames of the cards
+that stay come first, in an update of their own that moves nothing and is drawn
+at once with the cards under them, and the frames that move cards come in the
+next update, once the board has drawn the first, 25 to 85 ms later in the
+simulator. They are the rest of the same update, so they do not wait for a
+reading the first half set rolling: their pass comes as that roll sets off, from
+rest. Held for it, a card going to Needs you set off a third of a second late,
+and its pass stopped the rolling word 1 to 2.5pt short of its place. Each card's
+frames stay together and in the order they came, so the board ends as it would
+have. While the two halves are apart, whatever arrives waits behind them.
 
 **A card that leaves as another moves waits for that one to land,** once, and
 then fades and closes its gap as a removal alone does. A removal costs two
@@ -514,7 +517,7 @@ out and in left the badge blank for a frame, which is why the word changed at
 once. A roll, clipped to its line, does none of the three.
 
 **Then the edge is marked.** As the new reading lands (0.18 s after the change,
-when the roll is three quarters of its way), the card's edge rises to its new
+when the roll is two thirds of its way), the card's edge rises to its new
 ink at 55%, is held for 0.15 s and eases back: 0.87 s in
 all, against the landing mark's full ink for 0.9 s. Over the neutral edge that is
 a contrast of 2.3 (idle) to 3.1 (done) to 1 with the edge at rest, where the
@@ -643,7 +646,7 @@ frozen demo (`AGSTATUS_DEMO_FREEZE`, Debug builds only) does not tick on the
 kanban at all: a tick that changed nothing still drew the board, and every four
 seconds it applied what waited for cards in flight in the middle of their
 flight. Everything else about the demo, and all of it on the phone, is
-unchanged.
+unchanged, but for the quarter of a second a removal takes on every board.
 
 A demo script (`AGSTATUS_DEMO_SCRIPT`, Debug builds only) makes each step to the
 board as it will be once everything that waits is applied, in the order it
