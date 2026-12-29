@@ -88,10 +88,6 @@ enum ReadingMotion {
     /// word's height of ink: all of one word, or the foot of the old one
     /// over the head of the new, never both in one place, never neither.
     static let margin: CGFloat = 2
-    /// How far a wide card's outgoing reading may stand out of its room, on
-    /// the leading side: the gap between the rail and the name, which holds
-    /// nothing. A reading wider than that does not roll (`ReadingRoom`).
-    static let reach = Theme.Space.sm
     /// A change that comes within this long of the last roll setting off
     /// finds the reading it rolls to still wholly below the window, and takes
     /// its place: at most one unseen reading ever waits.
@@ -181,8 +177,25 @@ enum ReadingRoom: Equatable, Sendable {
     case line
     /// A wide card's rail: as wide as Focus with a machine, as the reading
     /// itself without one. A wider reading going out has that and the gap
-    /// beside it (`ReadingMotion.reach`).
+    /// beside it (`reach`).
     case rail(hosted: Bool)
+    /// The end of a blocked card's first line, off the kanban: as wide as the
+    /// reading itself, and nearer the name than a rail is.
+    case row
+
+    /// Between a blocked card's name and its reading, off the kanban.
+    static let rowGap = Theme.Space.xs
+
+    /// How far an outgoing reading may stand out of the room on the leading
+    /// side: the gap between it and the name, which holds nothing. A reading
+    /// wider than that does not roll.
+    var reach: CGFloat {
+        switch self {
+        case .line: 1
+        case .rail: Theme.Space.sm
+        case .row: Self.rowGap
+        }
+    }
 }
 
 enum ReadingPlan {
@@ -200,13 +213,13 @@ enum ReadingPlan {
     @MainActor
     static func fits(_ going: [CardReading], in room: ReadingRoom, for new: CardReading,
                      size: DynamicTypeSize, bold: Bool) -> Bool {
-        guard case .rail(let hosted) = room else { return true }
+        if room == .line { return true }
         var width = ReadingMetrics.width(of: new.state, size: size, bold: bold)
-        if hosted { width = max(width, ReadingMetrics.focus(size: size, bold: bold)) }
+        if room == .rail(hosted: true) { width = max(width, ReadingMetrics.focus(size: size, bold: bold)) }
         // A point of slack for what the fonts' sums and the layout's pixels
         // can differ by.
         return going.allSatisfy {
-            ReadingMetrics.width(of: $0.state, size: size, bold: bold) <= width + ReadingMotion.reach - 1
+            ReadingMetrics.width(of: $0.state, size: size, bold: bold) <= width + room.reach - 1
         }
     }
 }
@@ -367,12 +380,11 @@ struct StripState: Equatable {
 /// update on, as it always did, and nothing is laid out again when the roll
 /// is over. The strip is drawn over it.
 ///
-/// `edge` is where the readings stand in their room: a wide card's at its
+/// `room` is where the readings stand (`ReadingRoom`): beside a name at the
 /// trailing edge, a wider one reaching out of the room on the leading side,
-/// and a narrow card's at the leading edge of its line.
+/// and on a line of their own at its leading edge.
 struct RollingReading<Cell: View>: View {
     let reading: CardReading
-    let edge: HorizontalEdge
     let room: ReadingRoom
     let cell: (CardReading) -> Cell
 
@@ -384,10 +396,8 @@ struct RollingReading<Cell: View>: View {
     @ScaledMetric(relativeTo: .caption2) private var margin = ReadingMotion.margin
     @State private var strip: StripState
 
-    init(reading: CardReading, edge: HorizontalEdge, room: ReadingRoom,
-         @ViewBuilder cell: @escaping (CardReading) -> Cell) {
+    init(reading: CardReading, room: ReadingRoom, @ViewBuilder cell: @escaping (CardReading) -> Cell) {
         self.reading = reading
-        self.edge = edge
         self.room = room
         self.cell = cell
         _strip = State(initialValue: StripState(reading))
@@ -399,7 +409,8 @@ struct RollingReading<Cell: View>: View {
             .opacity(shown.isEmpty ? 1 : 0)
             .overlay(alignment: .topLeading) {
                 if !shown.isEmpty {
-                    ReadingStrip(slots: shown, epoch: strip.epoch, edge: edge, margin: margin, cell: cell) { epoch in
+                    ReadingStrip(slots: shown, epoch: strip.epoch, reach: room.reach, margin: margin,
+                                 cell: cell) { epoch in
                         quietly { strip.landed(epoch) }
                     }
                     .id(strip.epoch)
@@ -445,7 +456,7 @@ private final class RollCount {
 private struct ReadingStrip<Cell: View>: View {
     let slots: [ReadingSlot]
     let epoch: Int
-    let edge: HorizontalEdge
+    let reach: CGFloat
     let margin: CGFloat
     let cell: (CardReading) -> Cell
     let landed: (Int) -> Void
@@ -468,8 +479,7 @@ private struct ReadingStrip<Cell: View>: View {
         }
         .modifier(Rise(risen: risen, newest: Double(slots.count - 1), margin: margin, scale: scale)
             .ignoredByLayout())
-        .clipShape(ReadingWindow(margin: margin, scale: scale,
-                                 leading: edge == .trailing ? ReadingMotion.reach : 1))
+        .clipShape(ReadingWindow(margin: margin, scale: scale, leading: reach))
         .onAppear { start() }
         .onChange(of: slots.count) { start() }
     }
@@ -1167,6 +1177,15 @@ enum KanbanReading {
                        "\(old) to \(new) at the default size, with no machine")
             }
         }
+        // A blocked card's row off the kanban: every reading rolls out of it
+        // up to the default size, and past that all but PLANNING, which would
+        // come out over the name and is drawn.
+        for size in railed {
+            for old in DisplayStatus.allCases {
+                let fits = ReadingPlan.fits([fresh(old)], in: .row, for: fresh(.blocked), size: size, bold: false)
+                assert(fits == (old != .planning || size <= .large), "\(size): \(old) to blocked, on the name's line")
+            }
+        }
         // A narrow card's line holds any reading.
         assert(ReadingPlan.fits([fresh(.planning)], in: .line, for: fresh(.idle), size: .xxxLarge, bold: true),
                "a line")
@@ -1188,7 +1207,7 @@ enum KanbanReading {
         // The ink at `share` over the edge, as the layers are composited, and
         // how many times brighter that is than the edge.
         func step(_ state: DisplayStatus, _ share: Double, high: Bool) -> Double {
-            let edge = components(Theme.cardEdge(for: state), high: high)
+            let edge = components(Theme.cardBorder, high: high)
             let ink = components(Theme.color(for: state), high: high)
             let mixed = (edge.0 + (ink.0 - edge.0) * share, edge.1 + (ink.1 - edge.1) * share,
                          edge.2 + (ink.2 - edge.2) * share)

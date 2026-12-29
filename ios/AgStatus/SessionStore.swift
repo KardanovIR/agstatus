@@ -83,7 +83,7 @@ final class SessionStore {
     /// for the frame straight after the one it was carried through. Anything
     /// that reached the card another way — the snapshot after the phone was
     /// in the background, a pull to refresh, a session back after a
-    /// dismissal — replaced it without passing through `beatStep`, and the
+    /// removal — replaced it without passing through `beatStep`, and the
     /// status it shows may have been left and entered again out of sight. A
     /// card seen `done` at 09:01 that went back to work at the desk and
     /// finished again at 10:58 came back in the phone's snapshot still
@@ -127,6 +127,36 @@ final class SessionStore {
     private(set) var usage: [UsageInfo] = []
     private(set) var connection: Connection = .idle
     private(set) var board: Board?
+
+    /// A timestamp of real data received, separate from the keep-awake timer.
+    /// Only read by the UI during a sustained interruption.
+    private(set) var lastBoardUpdate: Date?
+
+    /// All three entry points (swipe, long press and VoiceOver) ask the same
+    /// question. A failed request can arrive while another alert is visible.
+    struct Removal: Identifiable {
+        let id = UUID()
+        let sessionID: String
+        let createdAt: Int64
+        let name: String
+        fileprivate let context: UUID
+        let retry: Bool
+
+        func matches(_ session: Session) -> Bool {
+            session.id == sessionID && session.createdAt == createdAt
+        }
+    }
+    private(set) var removalQueue: [Removal] = []
+    private(set) var removing: [String: Removal] = [:]
+    @ObservationIgnored private var boardContext = UUID()
+
+    private func resetBoardContext() {
+        boardContext = UUID()
+        removalQueue.removeAll()
+        removing.removeAll()
+        lastBoardUpdate = nil
+    }
+
     /// Focus listeners by machine id: re-seeded by every `machines` frame and
     /// kept current by `machine` frames — an offline one keeps the last name
     /// so the card can still say who is offline.
@@ -154,7 +184,7 @@ final class SessionStore {
     @ObservationIgnored private var statusSince: [String: StatusSince] = [:]
 
     /// The blocked cards the board took in with no frame of the stream: one
-    /// a refused dismissal put back, or a block a fetch or a snapshot brought.
+    /// a block a fetch or a snapshot brought.
     /// They are never said aloud (`StandingBlocks`). Not observed: nothing
     /// draws it, and the board reads it only when a card has just become
     /// blocked.
@@ -172,8 +202,8 @@ final class SessionStore {
     /// would not have it drawn: counted, a pull to refresh with nothing new
     /// would keep the next live change still. One that changes a card has
     /// the board drawn in its own pass, since the cards are observed. A
-    /// dismissal is the reader's own act, and its gap closes as any other
-    /// does.
+    /// removal is no list: the card goes once it is confirmed, and its gap
+    /// closes as any other does.
     ///
     /// Not observed: it changes only with `sessions`, and only the board's
     /// gates read it (`MoveGate`), the kanban's and, off it, the list's and
@@ -258,6 +288,7 @@ final class SessionStore {
 
     /// Saves the board and starts streaming. Stops demo mode if active.
     func adopt(_ board: Board) {
+        resetBoardContext()
         stopDemoTask()
         if let old = self.board, old != board {
             onBoardReleased?(old)
@@ -280,6 +311,7 @@ final class SessionStore {
     /// Forgets the board on this device only; the server is untouched
     /// (apart from releasing this device's push registration).
     func disconnectBoard() {
+        resetBoardContext()
         stopDemoTask()
         cancelStream()
         if let board {
@@ -367,6 +399,8 @@ final class SessionStore {
             while !Task.isCancelled {
                 do {
                     for try await event in sse.events(for: board) {
+                        guard !Task.isCancelled else { return }
+                        lastBoardUpdate = Date()
                         switch event {
                         case .snapshot(let list):
                             takeSnapshot(list)
@@ -399,6 +433,7 @@ final class SessionStore {
                     }
                     // Stream ended cleanly (server closed) — fall through to retry.
                 } catch let error as APIError where error == .boardNotFound {
+                    guard !Task.isCancelled else { return }
                     // Nothing on a gone board can be reconciled either.
                     group.cancelAll()
                     markBoardGone()
@@ -444,6 +479,14 @@ final class SessionStore {
     }
 
     private func apply(_ session: Session) {
+        // Another session under the ID of one being removed: what was asked
+        // about that one is not about this.
+        if let item = removing[session.id], !item.matches(session) {
+            removing[session.id] = nil
+        }
+        if !removalQueue.isEmpty {
+            removalQueue.removeAll { $0.sessionID == session.id && !$0.matches(session) }
+        }
         if let index = sessions.firstIndex(where: { $0.id == session.id }) {
             // The ONE line where the transition exists. The old session is
             // still here beside the new one; after the assignment its status
@@ -474,9 +517,7 @@ final class SessionStore {
 
     private func removeNow(_ id: String) {
         standingBlocks.noteFrame(id, was: nil, is: nil)
-        sessions.removeAll { $0.id == id }
-        setFocus(id, nil)
-        statusSince[id] = nil
+        removeFromBoard(id)
         lastActivityAt = Date()
     }
 
@@ -610,6 +651,7 @@ final class SessionStore {
     /// standing, never said aloud: no frame brought it (`StandingBlocks`).
     func refresh() async {
         guard !isDemo, let board else { return }
+        let context = boardContext
         let fetchStart = Int64(Date().timeIntervalSince1970 * 1000)
         let idsAtFetchStart = Self.known(sessions, held)
 
@@ -617,6 +659,7 @@ final class SessionStore {
         do {
             fetched = try await AgStatusAPI.sessions(for: board)
         } catch let error as APIError where error == .boardNotFound {
+            guard context == boardContext else { return }
             cancelStream()
             markBoardGone()
             return
@@ -624,15 +667,21 @@ final class SessionStore {
             return // transient — keep what we have
         }
 
+        guard context == boardContext else { return }
+        let receivedAt = Date()
         // Usage and presence are best-effort side fetches — a failure changes
         // nothing. Presence re-seeds like a `machines` frame would.
         if let fetchedUsage = try? await AgStatusAPI.usage(for: board) {
+            guard context == boardContext else { return }
             usage = fetchedUsage
         }
         if let fetchedMachines = try? await AgStatusAPI.machines(for: board) {
+            guard context == boardContext else { return }
             machines = Dictionary(fetchedMachines.map { ($0.id, $0) }) { _, last in last }
         }
 
+        guard context == boardContext else { return }
+        lastBoardUpdate = max(lastBoardUpdate ?? receivedAt, receivedAt)
         // The merge goes by what each card last said, and the last thing one
         // said may be waiting for cards in flight to land.
         applyHeld()
@@ -655,7 +704,7 @@ final class SessionStore {
     nonisolated static func merged(_ fetched: [Session], into local: [Session], known: Set<String>,
                                    since fetchStart: Int64) -> [Session] {
         // A fetched session we knew at fetch start but no longer hold was
-        // removed mid-fetch (dismissed here, elsewhere, or swept) — the fetch
+        // removed mid-fetch (from here, elsewhere, or swept) — the fetch
         // predates that removal, so re-adding it would resurrect a ghost.
         let currentIDs = Set(local.map(\.id))
         var merged: [String: Session] = [:]
@@ -677,53 +726,59 @@ final class SessionStore {
         return stableOrder(current: local, incoming: Array(merged.values))
     }
 
-    /// Optimistically removes the session, then deletes it on the server.
-    /// On failure the session returns to its old spot and the list refreshes.
-    /// A card put back is the one that left, not news: blocked, it was
-    /// blocked all along on the server, and is not said aloud again
-    /// (`StandingBlocks`).
-    func dismiss(_ session: Session) async {
-        // What waits for cards in flight came before this, and is applied
-        // first: the card as it then is comes back if the server refuses.
-        applyHeld()
-        let session = sessions.first { $0.id == session.id } ?? session
+    func requestRemoval(_ session: Session, retry: Bool = false) {
+        guard connection != .boardGone, isDemo || board != nil, removing[session.id] == nil,
+              !removalQueue.contains(where: { $0.matches(session) }) else { return }
+        removalQueue.append(Removal(sessionID: session.id, createdAt: session.createdAt,
+                                    name: session.name, context: boardContext, retry: retry))
+    }
+
+    func closeRemoval(_ request: Removal) {
+        removalQueue.removeAll { $0.id == request.id }
+    }
+
+    /// Keep the card in place until the stream or the DELETE confirms removal.
+    /// If the stream wins, a delayed HTTP failure must not resurrect the card
+    /// or offer to remove a new session that reuses its ID. The stream may
+    /// have won and be waiting for cards in flight: then what it said goes,
+    /// in its order (`HeldFrames.ends`).
+    func confirmRemoval(_ request: Removal) async {
+        let id = request.sessionID
+        guard request.context == boardContext, removing[id] == nil,
+              sessions.contains(where: request.matches) else { return }
         if isDemo {
-            sessions.removeAll { $0.id == session.id }
+            remove(id)
             return
         }
         guard let board else { return }
-
-        // Anchor the restore spot to the row below rather than a numeric
-        // index, which SSE events arriving during the DELETE would shift.
-        let index = sessions.firstIndex { $0.id == session.id }
-        let successorID = index.flatMap { i in
-            sessions.indices.contains(i + 1) ? sessions[i + 1].id : nil
-        }
-        setSessions(sessions.filter { $0.id != session.id })
+        removing[id] = request
         do {
-            try await AgStatusAPI.deleteSession(session.id, from: board)
-        } catch let error as APIError where error == .boardNotFound {
-            cancelStream()
-            markBoardGone()
+            try await AgStatusAPI.deleteSession(id, from: board)
+            guard removing[id]?.id == request.id, !held.ends(id, madeAt: request.createdAt) else { return }
+            // As the stream's own removal: it waits for cards in flight.
+            remove(id)
         } catch {
-            // A frame for the card may have come meanwhile, and be waiting.
-            applyHeld()
-            if !sessions.contains(where: { $0.id == session.id }) {
-                let at: Int
-                if let successorID,
-                   let below = sessions.firstIndex(where: { $0.id == successorID }) {
-                    at = below
-                } else if index != nil, successorID == nil {
-                    at = sessions.count // was the bottom row
-                } else {
-                    at = min(index ?? 0, sessions.count)
+            guard removing[id]?.id == request.id else { return }
+            if error as? APIError == .boardNotFound {
+                removing[id] = nil
+                cancelStream()
+                markBoardGone()
+            } else if !held.ends(id, madeAt: request.createdAt) {
+                removing[id] = nil
+                if let session = sessions.first(where: request.matches) {
+                    requestRemoval(session, retry: true)
                 }
-                var restored = sessions
-                restored.insert(session, at: at)
-                catchUp(to: restored)
             }
-            await refresh()
         }
+    }
+
+    private func removeFromBoard(_ id: String) {
+        sessions.removeAll { $0.id == id }
+        removing[id] = nil
+        removalQueue.removeAll { $0.sessionID == id }
+        setFocus(id, nil)
+        statusSince[id] = nil
+        beats[id] = nil
     }
 
     /// Returns a pairing code, reusing the last unexpired one so reopening the
@@ -1123,6 +1178,7 @@ final class SessionStore {
 
     /// The board is gone: nothing on it can be focused any more.
     private func markBoardGone() {
+        resetBoardContext()
         connection = .boardGone
         machines = [:]
         clearFocus()
@@ -1132,6 +1188,7 @@ final class SessionStore {
 
     /// Board-less fake mode driven by DemoData on a ~4s tick.
     func startDemo() {
+        resetBoardContext()
         cancelStream()
         stopDemoTask()
         #if DEBUG
@@ -1141,6 +1198,7 @@ final class SessionStore {
         // server too old to send it costs no card, and groups by the live one.
         DemoData.verifyProjectDecoding()
         DemoData.verifyPairing()
+        DemoData.verifyUsagePresentation()
         // Subagents: one bad item must never cost a card, let alone the
         // snapshot that carries it — and the words are the web's and
         // Android's too, so they are pinned.
@@ -1170,7 +1228,7 @@ final class SessionStore {
         // The same argument for the layout rule: a capture proves one width
         // with one set of projects, and nothing about the width a point
         // narrower, the order of names it did not hold, or what a cd, a
-        // dismissal or a message does to the cards that stay.
+        // removal or a message does to the cards that stay.
         BoardArrangement.verify()
         #endif
         let seed = Self.sortedByUpdate(DemoData.initialSessions())
@@ -1217,7 +1275,7 @@ final class SessionStore {
                     #endif
                     // A tick moves cards as the stream does, and waits as the
                     // stream's frames do: for the cards in flight to land, a
-                    // dismissed card's gap among them, for a rolling reading,
+                    // removed card's gap among them, for a rolling reading,
                     // and for what waited for them to be applied first.
                     await self.untilSettled()
                     guard !Task.isCancelled, self.connection == .demo else { return }
@@ -1366,6 +1424,7 @@ final class SessionStore {
     func stopDemo() {
         stopDemoTask()
         guard connection == .demo else { return }
+        resetBoardContext()
         sessions = []
         held = HeldFrames()
         standingBlocks = StandingBlocks()
@@ -1399,17 +1458,22 @@ final class SessionStore {
     }
 
     /// Puts `list` on the board in place of the cards it holds, as everything
-    /// but a frame of the stream does: a snapshot, a fetch, a dismissal, a
-    /// card put back. A block it brings is standing, and is never said aloud
+    /// but a frame of the stream does, such as a snapshot or fetch.
+    /// A block it brings is standing, and is never said aloud
     /// (`StandingBlocks`).
     private func setSessions(_ list: [Session]) {
         standingBlocks.noteList(was: sessions, is: list)
+        if !removing.isEmpty {
+            removing = removing.filter { _, item in list.contains(where: item.matches) }
+        }
+        if !removalQueue.isEmpty {
+            removalQueue.removeAll { item in !list.contains(where: item.matches) }
+        }
         sessions = list
     }
 
-    /// `setSessions` for a list that brings the board up to date — all of
-    /// them but a dismissal, which is the reader's own act. What it changes
-    /// on the kanban is drawn at once (`listChanges`).
+    /// `setSessions`, counted: what a list brings the board up to date with
+    /// is drawn at once (`listChanges`).
     private func catchUp(to list: [Session]) {
         noteList(list)
         setSessions(list)
@@ -1475,7 +1539,7 @@ final class SessionStore {
 /// when they land, at most `longest` after the first of it began to wait; a
 /// card that leaves as another moves waits a second of its own from then.
 /// Anything that cannot wait has it applied first: a frame past that second,
-/// a list, a fetch, a dismissal. So nothing is lost or put out of order, and
+/// a list, a fetch. So nothing is lost or put out of order, and
 /// once nothing waits, the board is what it would have been had nothing ever
 /// waited: `SessionStore.verifyHeldFrames` holds it to that.
 ///
@@ -1537,6 +1601,19 @@ struct HeldFrames {
     /// The cards the frames here are about, among them any they bring.
     var framed: Set<String> {
         Set(waiting.compactMap { if case .frame(let session) = $0.change { session.id } else { nil } })
+    }
+
+    /// Whether something that waits ends the session `id` made at `createdAt`:
+    /// its removal, or a frame of another session made since under its ID.
+    /// Then the stream has answered a removal the reader asked for
+    /// (`SessionStore.confirmRemoval`), whatever the server's reply says.
+    func ends(_ id: String, madeAt createdAt: Int64) -> Bool {
+        waiting.contains {
+            switch $0.change {
+            case .frame(let session): session.id == id && session.createdAt != createdAt
+            case .removal(let gone): gone == id
+            }
+        }
     }
 
     /// Whether `change` waits: while cards are in flight, and while what
@@ -1809,8 +1886,9 @@ extension SessionStore {
         /// update changed has all but landed (`CardFlights.turn`).
         var turning: TimeInterval = 0
         var now: TimeInterval = 100
-        /// A card dismissed and not yet answered for, and where it was.
-        var dismissed: (session: Session, index: Int)?
+        /// The sessions whose removal is confirmed and not yet answered for
+        /// (`SessionStore.removing`), each for as long as it is on the board.
+        var removing: [String: Session] = [:]
         /// The kanban: what waited is applied as it can be drawn
         /// (`HeldFrames.release`), and the board sets off the cards an update
         /// moves, for `flight`.
@@ -1843,13 +1921,19 @@ extension SessionStore {
             } else {
                 cards.insert(frame, at: 0)
             }
+            keepsRemoval()
         }
 
         private mutating func apply(_ change: HeldFrames.Change) {
             switch change {
             case .frame(let frame): apply(frame)
-            case .removal(let id): cards.removeAll { $0.id == id }
+            case .removal(let id): removeNow(id)
             }
+        }
+
+        private mutating func removeNow(_ id: String) {
+            cards.removeAll { $0.id == id }
+            keepsRemoval()
         }
 
         mutating func applyHeld() {
@@ -1874,13 +1958,14 @@ extension SessionStore {
         mutating func remove(_ id: String) {
             if held.holds(.removal(id), landing: settles, at: now) { return }
             applyHeld()
-            cards.removeAll { $0.id == id }
+            removeNow(id)
         }
 
         /// `takeSnapshot`.
         mutating func snapshot(_ list: [Session]) {
             applyHeld()
             cards = list
+            keepsRemoval()
         }
 
         /// The start of `refresh`: what the fetch knows of, and when it began.
@@ -1892,22 +1977,25 @@ extension SessionStore {
         mutating func refresh(_ fetched: [Session], _ fetch: (known: Set<String>, start: Int64)) {
             applyHeld()
             cards = SessionStore.merged(fetched, into: cards, known: fetch.known, since: fetch.start)
+            keepsRemoval()
         }
 
-        /// `dismiss`, until the server answers: yes, or no and it is put back.
-        mutating func dismiss(_ id: String) {
-            applyHeld()
-            guard dismissed == nil, let index = cards.firstIndex(where: { $0.id == id }) else { return }
-            dismissed = (cards[index], index)
-            cards.remove(at: index)
+        /// `confirmRemoval`, until the server answers: the card stays.
+        mutating func askRemoval(_ id: String) {
+            if removing[id] == nil { removing[id] = card(id) }
         }
 
-        mutating func answerDismissal(refused: Bool) {
-            guard let (session, index) = dismissed else { return }
-            dismissed = nil
-            applyHeld()
-            guard refused, card(session.id) == nil else { return }
-            cards.insert(session, at: min(index, cards.count))
+        /// The server's answer. Where the stream has ended the session first,
+        /// on the board or among what waits, there is nothing left to do.
+        mutating func answerRemoval(_ id: String, refused: Bool) {
+            guard let asked = removing[id], !held.ends(id, madeAt: asked.createdAt) else { return }
+            if refused { removing[id] = nil } else { remove(id) }
+        }
+
+        /// What is asked about a session goes with it: with its card, or as
+        /// another session takes its ID.
+        private mutating func keepsRemoval() {
+            removing = removing.filter { card($0.key)?.createdAt == $0.value.createdAt }
         }
 
         /// Time passing, and `waitForLanding` waking when it is due, to apply
@@ -2013,13 +2101,29 @@ extension SessionStore {
         assert(said(board) == "0", "all of it waits")
         board.pass(1)
         assert(said(board) == "new" && board.cards.first?.id == "a", "and it comes back new, with nothing older after it")
-        board = inFlight()
-        board.frame(card("a", .coding, "1"))
-        board.dismiss("a")
-        board.pass(1)
-        assert(board.card("a") == nil, "dismissed, and not brought back")
-        board.answerDismissal(refused: true)
-        assert(said(board) == "1", "refused, it comes back as it last was")
+        // A removal the server has confirmed waits as the stream's own does,
+        // after what came before it. One it refuses leaves the card as it is.
+        for refused in [false, true] {
+            board = inFlight()
+            board.askRemoval("a")
+            board.frame(card("a", .coding, "1"))
+            board.answerRemoval("a", refused: refused)
+            assert(said(board) == "0", "until they land the card stays")
+            board.pass(1)
+            assert(said(board) == (refused ? "1" : nil) && board.removing.isEmpty,
+                   "and then goes, or has its say")
+            // The stream has ended the session first, and made another under
+            // its ID: whatever the server answers, that one stays.
+            board = inFlight()
+            board.askRemoval("a")
+            board.remove("a")
+            var anew = card("a", .coding, "new")
+            anew.createdAt = clock
+            board.frame(anew)
+            board.answerRemoval("a", refused: refused)
+            board.pass(1)
+            assert(said(board) == "new" && board.removing.isEmpty, "nobody asked about the new one")
+        }
 
         // A list is newer than anything that waits. A fetch is too, but for
         // a card that has reported since: that report is kept.
@@ -2206,7 +2310,7 @@ extension SessionStore {
         assert(said(board) == "1" && board.held.isEmpty, "nothing to wait for, no waiting")
         assert(board.held.remaining(landing: 0, at: 0) == nil, "and nothing to wait out")
 
-        // And any run of frames, removals, lists, dismissals and flights, in
+        // And any run of frames, removals, lists, answers and flights, in
         // any order, leaves the board as it would have been had nothing ever
         // waited. Until it has landed, what waits is all it is behind by.
         var seed: UInt64 = 0x9E37_79B9
@@ -2258,10 +2362,19 @@ extension SessionStore {
                         kanban.refresh(fetched, fetches.kanban)
                     }
                 case 8:
-                    both { $0.dismiss(id) }
+                    // The reader asks about a card they can see.
+                    if let seen = kanban.card(id), plain.card(id)?.createdAt == seen.createdAt {
+                        both { $0.askRemoval(id) }
+                    }
                 case 9:
+                    // A yes is from a server that no longer holds it, whether
+                    // or not the stream has said so yet.
                     let refused = roll(2) == 0
-                    both { $0.answerDismissal(refused: refused) }
+                    if !refused && plain.removing[id] != nil {
+                        server.removeAll { $0.id == id }
+                        born[id] = clock
+                    }
+                    both { $0.answerRemoval(id, refused: refused) }
                 case 10:
                     kanban.landing = max(kanban.landing, kanban.now + 0.6)
                 default:

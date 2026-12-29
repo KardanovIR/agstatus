@@ -13,6 +13,7 @@ lists the sizes that slot will take:
 
 | Directory | Pixels | Captured on | Slot |
 | --- | --- | --- | --- |
+| `6.3/` | **1206 × 2622** | iPhone 17 Pro | iPhone with Dynamic Island (medium display). Use this set for the required iPhone slot. |
 | `6.5/` | **1284 × 2778** | iPhone 14 Plus | 6.5" iPhone. Also accepts 1242 × 2688 and either landscape. |
 | `6.9/` | **1320 × 2868** | iPhone 17 Pro Max | 6.9" iPhone. |
 | `ipad/` | **2064 × 2752** | iPad Pro 13" (M5) | 13" iPad, portrait. Required — the app is universal. |
@@ -32,10 +33,10 @@ Upload in this order — the first one is what people see in search results:
 
 | # | File | Shows |
 | --- | --- | --- |
-| 1 | `02-board.png` | The board grouped by project: Claude's and Codex's heads with their plan limits, then a labelled section per project, and the needs-you bar along the bottom naming the blocked session (on iPad, the heads are full-width strips over the sections) |
-| 2 | `04-usage.png` | Usage detail: tokens per day, the plan limit charted over it, and spend per project |
-| 3 | `03-history.png` | A session timeline, every status change timestamped |
-| 4 | `01-welcome.png` | Setup options and "Try the demo" — no account required |
+| 1 | `02-board.png` | All six plan meters and two blocked sessions. The first shows an approval request and a button to bring the window forward on the named computer. |
+| 2 | `04-usage.png` | Separate charts for daily tokens and plan usage, followed by each project’s share of total tokens |
+| 3 | `03-history.png` | Running subtasks and a timestamped session timeline |
+| 4 | `01-welcome.png` | New and existing board options and “Explore a demo board” |
 
 ## Landscape
 
@@ -128,6 +129,15 @@ each shows, so change it with the image.
 ```bash
 cwebp -q 80 -resize 570 1240 6.9/02-board.png -o ../../public/img/board.webp
 ```
+
+## Reproduce the 1.8.0 set
+
+Capture the welcome screen on first launch. For the other screens set
+`AGSTATUS_DEMO=1` and `AGSTATUS_DEMO_FREEZE=1`. For the board, use
+`AGSTATUS_DEMO_SCENARIO=projects`. For the timeline, use
+`AGSTATUS_DEMO_SCENARIO=subtasks` and `AGSTATUS_OPEN_HISTORY=1`.
+For usage, use `AGSTATUS_OPEN_USAGE=claude` and wait for both charts to draw.
+Prefix the variables with `SIMCTL_CHILD_` when using `simctl launch`.
 
 ## What 1.7.0's set was captured with
 

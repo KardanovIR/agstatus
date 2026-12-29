@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// One agent session, readable at arm's length: big name, colored status,
-/// last message, and how fresh it all is. A session that reports where it
-/// runs also gets a footer with the "Bring to front" control.
+/// last message, and how fresh it all is. Blocked sessions give their
+/// remote action a separate line so it can name the destination.
 struct SessionCardView: View {
     @Environment(SessionStore.self) private var store
     @Environment(\.openSession) private var openSession
@@ -80,6 +80,14 @@ struct SessionCardView: View {
             // Measured again only when it changes (`MeasuredOnce`).
             MeasuredOnce { card(now: context.date) }
         }
+        .disabled(store.removing[session.id] != nil)
+        .overlay {
+            if store.removing[session.id] != nil {
+                ProgressView("Removing…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Theme.card.opacity(0.92), in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
+            }
+        }
         // What the system lifts for the menu is the card's own rounded shape,
         // not the rectangle around it: against a dimmed board, square corners
         // on a rounded card show the ground through at all four.
@@ -89,10 +97,7 @@ struct SessionCardView: View {
         // so the half-minute tick that refreshes the timestamp does not rebuild
         // a menu somebody has open.
         //
-        // It used to exist only on a card with a machine, holding the one item
-        // below. Every card has it now because Dismiss lives here: on a wide
-        // board the cards stand in columns, a column is not a List, and only a
-        // List can be swiped. The phone's list keeps its swipe as well.
+        // Long press is the route to removal on boards without a swipe.
         .contextMenu {
             if let host = session.host {
                 // The focus control is explicit — the card tap stays history —
@@ -100,11 +105,9 @@ struct SessionCardView: View {
                 focusMenuItem(host)
             }
             Button(role: .destructive) {
-                Task { await store.dismiss(session) }
+                store.requestRemoval(session)
             } label: {
-                // A plain x. The swipe's filled disc is left to the blocked
-                // mark, which a held card may be showing right above it.
-                Label("Dismiss", systemImage: "xmark")
+                Label("Remove…", systemImage: "trash")
             }
         }
     }
@@ -121,7 +124,7 @@ struct SessionCardView: View {
                 content(now: now, stale: stale)
                     .accessibilitySortPriority(1)
                     .overlay(alignment: .focusCorner) {
-                        if session.host != nil {
+                        if session.host != nil && !blocked {
                             FocusControl(session: session, part: .focus(focusForm))
                         }
                     }
@@ -129,19 +132,18 @@ struct SessionCardView: View {
                 // One thing to a line: the status, the text, the control
                 // (`stacked`). The status is the first line of the content
                 // column here (`content`), inside the card's element, so a
-                // finger on it hears the card. A card changes arrangement only
-                // when the text size or the board's width changes, never with
-                // its content.
+                // finger on it hears the card.
                 VStack(alignment: .leading, spacing: Theme.Space.xs) {
                     content(now: now, stale: stale)
-                    if session.host != nil {
+                    if session.host != nil && !blocked {
                         FocusControl(session: session)
                             .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
             } else {
                 // Content on the left, a rail on the right carrying the status and
-                // the card's one control.
+                // the card's one control. A blocked card's content runs across
+                // the whole card, under the status, and its control closes it.
                 //
                 // The rail is the SHORTER column — badge plus a 44pt button is
                 // ~66pt against ~94pt of name, message and metadata — so it never
@@ -154,9 +156,12 @@ struct SessionCardView: View {
                 // gesture covers the column it belongs to and nothing else, so it
                 // cannot reach across and swallow the button's tap the way the old
                 // full-card NavigationLink overlay did.
-                HStack(alignment: .top, spacing: Theme.Space.sm) {
+                CardRail(isAcross: blocked, gap: Theme.Space.sm, spacing: Theme.Space.xs) {
                     content(now: now, stale: stale)
-                    rail(stale: stale)
+                    reading(stale: stale)
+                    if session.host != nil && !blocked {
+                        FocusControl(session: session)
+                    }
                 }
             }
 
@@ -173,10 +178,9 @@ struct SessionCardView: View {
             //
             // A card with no subagents has no block, and is today's card.
             if let subtasks = session.subtasks {
-                SubtaskBlock(session: session, subtasks: subtasks, rule: Theme.cardEdge(for: display, stale: stale),
-                             stacked: stacked)
-                // A narrow kanban card's facts stand beside its Focus, above
-                // the rows, which close the card (`narrowFace`).
+                SubtaskBlock(session: session, subtasks: subtasks, rule: edgeColour, stacked: stacked)
+                // A narrow kanban card's facts stand above the rows, which
+                // close the card (`narrowFace`).
                 if lane != .narrow {
                     metaLine(now: now, stale: stale)
                         .padding(.top, Theme.Space.xxs)
@@ -184,12 +188,18 @@ struct SessionCardView: View {
                 }
             }
 
-            // Resume, where one is offered, has a line of its own on a kanban
-            // card, over the outcome it answers. Focus's touch area ends
-            // above this line and Resume's starts on it: under a narrow
-            // card's Focus, which hangs below the text, the line starts
-            // where Focus ends.
-            if lane != .none {
+            if blocked {
+                // Both the request and its action can use the full card width.
+                if session.host != nil {
+                    FocusControl(session: session, part: .whole(.across))
+                        .padding(.top, Theme.Space.xs)
+                }
+            } else if lane != .none {
+                // Resume, where one is offered, has a line of its own on a
+                // kanban card, over the outcome it answers. Focus's touch area
+                // ends above this line and Resume's starts on it: under a
+                // narrow card's Focus, which hangs below the text, the line
+                // starts where Focus ends.
                 FocusControl(session: session, part: .resume)
                     .padding(.top, lane == .narrow ? Self.keyInset : 0)
             }
@@ -211,31 +221,13 @@ struct SessionCardView: View {
         // fills it is rounded up to the next pixel, and without a least width
         // of 0 the card came out that much wider than its neighbours.
         .frame(minWidth: lane == .none ? nil : 0, maxWidth: .infinity, alignment: .leading)
-        // The whole surface carries the state, so the board can be sorted by
-        // colour before a word is read. This replaces a 4pt coloured stripe
-        // down the leading edge: that pattern is the most overused device in
-        // dashboard UI and never reads as intentional, whatever colour or
-        // corner radius it is given. A large tinted area also reads from much
-        // further away than a 4pt sliver.
-        //
-        // Except on a stale card, which is drawn untinted, on the plain card
-        // and its plain edge: the board can no longer vouch for the state the
-        // tint would claim (Theme.cardSurface).
+        // Every card keeps a state glyph and word. Reserve the tinted
+        // surface and edge for the work that needs a response.
         .background { surface(stale: stale) }
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
         .overlay { edge(stale: stale) }
-        // No glow. A lit halo is the trading-terminal tell, and it is exactly
-        // wrong in a dark room at 1am — which is when this board is read.
-        //
-        // And nothing dims. A stale card was drawn whole at 0.62 opacity,
-        // which took its message to 3.4:1 and its meta line to 2.6:1, under
-        // WCAG AA on the card most worth a closer look, and told VoiceOver
-        // nothing. It keeps every word at full strength now and says what it
-        // is three other ways: the untinted surface, a "?" where its state's
-        // glyph was, and "no update for 14m" where its time was. `done` was
-        // once dimmed too, from when it meant "finished, nothing to see"; it
-        // means the agent is waiting on YOU, the state the board most needs
-        // to surface.
+        // A stale card stays legible at full strength. The question
+        // mark and the “no update” time explain its state.
         //
         // Crossing into stale is the board's own clock passing a line, not
         // news from the agent, so it is drawn and never animated: whatever
@@ -243,19 +235,25 @@ struct SessionCardView: View {
         .transaction(value: stale) { $0.animation = nil }
     }
 
-    /// The surface and edge ease to the next state's colours in a pass that
-    /// moves, on the kanban, the list and the stacked board alike (`eases`).
-    /// In any other pass, and where no board says, they are drawn at once.
+    /// Whether the card waits for an answer: the one state that takes a tint,
+    /// the whole request and an action across the card.
+    private var blocked: Bool { display == .blocked }
+
+    private var edgeColour: Color { blocked ? Theme.cardEdge(for: display) : Theme.cardBorder }
+
+    /// The surface and edge go into blocked's colours and out of them over the
+    /// roll's time in a pass that moves, on the kanban, the list and the
+    /// stacked board alike (`eases`). In any other pass, and where no board
+    /// says, they are drawn at once.
     private func surface(stale: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
-        let colour = Theme.cardSurface(for: display, stale: stale)
-        return shape.eases(to: colour, isStale: stale)
+        RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
+            .eases(to: blocked ? Theme.cardSurface(for: display) : Theme.card, isStale: stale)
     }
 
     private func edge(stale: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
-        let colour = Theme.cardEdge(for: display, stale: stale)
-        return shape.strokeBorder().eases(to: colour, isStale: stale)
+        RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
+            .strokeBorder()
+            .eases(to: edgeColour, isStale: stale)
     }
 
     private func isStale(at now: Date) -> Bool { Self.isStale(session, at: now) }
@@ -334,13 +332,12 @@ struct SessionCardView: View {
                         }
                     }
                 }
-                // The long-press menu is not something VoiceOver's rotor offers,
-                // so where there is no swipe to stand in for it, Dismiss is an
-                // action in its own right. In the list the swipe already puts one
-                // there, and a second would read "Dismiss, Dismiss".
+                // List swipes already provide this VoiceOver action.
                 if !swipesToDismiss {
-                    Button("Dismiss") {
-                        Task { await store.dismiss(session) }
+                    Button(role: .destructive) {
+                        store.requestRemoval(session)
+                    } label: {
+                        Label("Remove…", systemImage: "trash")
                     }
                 }
             }
@@ -371,12 +368,12 @@ struct SessionCardView: View {
             if stacked {
                 // Every reading is laid out in the line's full width, as the
                 // one at rest is.
-                RollingReading(reading: CardReading(state: display, stale: stale), edge: .leading, room: .line) {
+                RollingReading(reading: CardReading(state: display, stale: stale), room: .line) {
                     statusBadge($0.state, stale: $0.stale)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            nameAndMessage
+            nameAndMessage(stale: stale)
                 // The height its width needs, whatever height it is offered.
                 // A card with a status line under it ("MacBook is offline")
                 // stacks two children that can each give up a line, and the
@@ -409,44 +406,41 @@ struct SessionCardView: View {
     /// had no room left for the machine. With subagents the facts follow
     /// their rows, as in every form (`card`).
     ///
+    /// One line of message, cut at its end: a message changes all day, and a
+    /// card that changed height with it would move every card below it for no
+    /// news.
+    ///
     /// A name that two lines beside the rail would cut takes a third. It
     /// has about two thirds of a narrow card's width here, and with two
     /// lines it showed less than a narrow card at the next text size up
     /// (`LaneCard.nameLines`).
+    ///
+    /// On a blocked card what it waits for runs across the whole card, under
+    /// the name and the reading, and Focus closes it (`card`). Both of those
+    /// stay where they were, in the width the rail left them (`nameRow`).
     private func wideFace(now: Date, stale: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: Theme.Space.sm) {
-                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                    name(lines: lane.nameLines)
-                    if !session.message.isEmpty { message(lines: laneMessageLines) }
+            CardRail(isAcross: blocked, gap: Theme.Space.sm, spacing: Self.railGap) {
+                VStack(alignment: .leading, spacing: blocked ? Theme.Space.xs : Theme.Space.xxs) {
+                    if blocked {
+                        nameRow(lines: lane.nameLines, stale: stale)
+                        request
+                    } else {
+                        name(lines: lane.nameLines)
+                        if !session.message.isEmpty { message(lines: 1) }
+                    }
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-
-                VStack(alignment: .trailing, spacing: Self.railGap) {
-                    // As wide as the rail, so a wider reading going out has
-                    // the rail's room as well as the gap beside it: at its own
-                    // width, in a frame the rail's width, it stands out on the
-                    // leading side, whole. In a frame that grew to the word, on
-                    // a card with no machine, the strip pushed it out on the
-                    // trailing side and the window cut it ("PLANNIN").
-                    RollingReading(reading: CardReading(state: display, stale: stale), edge: .trailing,
-                                   room: .rail(hosted: session.host != nil)) {
-                        statusBadge($0.state, stale: $0.stale)
-                            .fixedSize()
-                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
-                    }
-                    // A card with no machine keeps the room's height and none
-                    // of its width: it is as tall as the cards beside it, and
-                    // its name has the width.
-                    focusRoom.frame(width: session.host == nil ? 0 : nil)
-                }
-                .fixedSize()
-                .layoutPriority(1)
+                reading(stale: stale)
+                // A card with no machine keeps the room's height and none
+                // of its width: it is as tall as the cards beside it, and
+                // its name has the width.
+                focusRoom.frame(width: session.host == nil ? 0 : nil)
             }
 
             if session.subtasks == nil {
                 metaLine(now: now, stale: stale)
-                    .padding(.top, 6)
+                    .padding(.top, blocked ? Theme.Space.xs : 6)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -464,19 +458,27 @@ struct SessionCardView: View {
     /// above them, and hangs 4pt below them and 8pt past their edge, in the
     /// card's own padding: 4pt from the card's edges, and from the default
     /// text size up nothing added to its height.
+    ///
+    /// On a blocked card what it waits for takes the lines it needs, the facts
+    /// stand under it, and Focus closes the card (`card`).
     private func narrowFace(now: Date, stale: Bool) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.xxs) {
             stateLine(now: now, stale: stale)
             name(lines: lane.nameLines)
-            HStack(alignment: .bottom, spacing: Theme.Space.xs) {
-                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                    if !session.message.isEmpty { message(lines: laneMessageLines) }
-                    metaLine(now: now, stale: stale)
-                }
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            if blocked {
+                request.padding(.top, Theme.Space.xxs)
+                metaLine(now: now, stale: stale).padding(.top, Theme.Space.xxs)
+            } else {
+                HStack(alignment: .bottom, spacing: Theme.Space.xs) {
+                    VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                        if !session.message.isEmpty { message(lines: 1) }
+                        metaLine(now: now, stale: stale)
+                    }
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
-                if session.host != nil {
-                    hangingRoom.padding(.top, -Theme.Space.xxs)
+                    if session.host != nil {
+                        hangingRoom.padding(.top, -Theme.Space.xxs)
+                    }
                 }
             }
         }
@@ -496,7 +498,8 @@ struct SessionCardView: View {
     @ViewBuilder
     private var tapArea: some View {
         let answers = Color.clear.contentShape(Rectangle())
-        if session.host == nil {
+        if session.host == nil || blocked {
+            // A blocked card's Focus stands under all of this.
             answers
         } else if lane == .wide {
             VStack(spacing: 0) {
@@ -558,12 +561,6 @@ struct SessionCardView: View {
             .padding(.bottom, -Self.keyInset)
     }
 
-    /// One line, cut at its end: the message changes all day, and a card that
-    /// changed height with it would move every card below it for no news. A
-    /// blocked card's is the question it is waiting on you to answer, and
-    /// part of a question cannot be answered, so it takes the lines it needs.
-    private var laneMessageLines: Int? { display == .blocked ? nil : 1 }
-
     /// A narrow card's first line: its state, then when it last reported and
     /// what it has spent. The state word gets smaller where it must, and is
     /// never cut. The figures do neither: a cut number reads as a different
@@ -604,7 +601,7 @@ struct SessionCardView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 // Each reading laid out in that width, as it is at rest.
-                RollingReading(reading: CardReading(state: display, stale: false), edge: .leading, room: .line) {
+                RollingReading(reading: CardReading(state: display, stale: false), room: .line) {
                     statusBadge($0.state, stale: $0.stale)
                         .fixedSize(horizontal: whole, vertical: false)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -975,46 +972,16 @@ struct SessionCardView: View {
             .fixedSize()
     }
 
-    /// The name, and under it what the session last said.
-    ///
-    /// The name owns the top line by itself. It used to share the row with
-    /// the status badge, pushing it right with a layout priority so a long
-    /// name would not be the thing that truncates — the name is how you know
-    /// WHICH card this is. With the badge in the rail that contest is gone:
-    /// the name simply gets the width.
-    ///
-    /// And, when one line is not enough, a second. Names used to be folder
-    /// names, some twenty characters, and one line held them; now a Claude
-    /// session is named by its title, three to eight words, and one line cut
-    /// "Fix listener reinstall leaving Focus stopped" to "Fix listener
-    /// reinstall leaving…" — the words that say which session it is were the
-    /// ones that went. A worktree slug lost its suffix the same way, so two
-    /// sibling worktrees read as the same name. Two lines keep both: the
-    /// title whole, the slug broken at a hyphen.
-    ///
-    /// The message gives a line back. A card whose name takes two lines keeps
-    /// one line of message, so where the message would have run to two the
-    /// card grows by about 6pt (a 24pt line of name for an 18pt line of
-    /// message) rather than by a whole line — the cards have been shortened
-    /// twice on the owner's ask, and a card that grew by a line for every
-    /// title would undo that. A short message was one line anyway, and there
-    /// the second line of name is simply added.
-    ///
-    /// Decided by fit, not by counting characters. The first candidate fits
-    /// only when the name fits on one line: its message proposes no width of
-    /// its own to ViewThatFits (an ideal width of zero), so the name alone is
-    /// what is measured. Laid out, the message takes the full width and wraps
-    /// to its two lines as before.
-    ///
-    /// At an accessibility size the name is never cut, and the message takes
-    /// up to four lines; the rest is one tap away. There two lines of name held
-    /// 23 characters of a 44-character title at AX4 on a 375pt phone, and the
-    /// trade left the message one line: "Approve: …" on the blocked card whose
-    /// message is the reason it needs you. A phone pins no heads at those
-    /// sizes, so the list has the height.
+    /// On routine cards ViewThatFits trades a line of message for a
+    /// second line of title. A blocked prompt gets the space it needs.
     @ViewBuilder
-    private var nameAndMessage: some View {
-        if typeSize.isAccessibilitySize {
+    private func nameAndMessage(stale: Bool) -> some View {
+        if blocked {
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                nameRow(lines: typeSize.isAccessibilitySize ? nil : 2, stale: stale)
+                request
+            }
+        } else if typeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 name(lines: nil)
                 if !session.message.isEmpty { message(lines: 4) }
@@ -1036,11 +1003,76 @@ struct SessionCardView: View {
         }
     }
 
+    // A blocked agent can also be asking a question. Split only explicit
+    // approval requests, keeping the agent's reported detail verbatim.
+    private var approvalDetail: String? {
+        let prefix = "Approve: "
+        guard display == .blocked, session.message.hasPrefix(prefix) else { return nil }
+        let detail = session.message.dropFirst(prefix.count)
+        return detail.isEmpty ? nil : String(detail)
+    }
+
     private func name(lines: Int?) -> some View {
-        Text(drawn(session.name))
-            .font(.title3.weight(.semibold))
-            .foregroundStyle(Theme.textPrimary)
-            .lineLimit(lines)
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xxs) {
+            Text(drawn(session.name))
+                .font(blocked ? .title3.weight(.semibold) : .headline)
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(lines)
+            Image(systemName: "chevron.forward")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(Theme.textTertiary)
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// A blocked card's name beside the room its reading stands in, which
+    /// `CardRail` lays over the words. On the kanban that is the rail's width
+    /// at the top of the card, as on every other card there, so neither moves
+    /// when a card is blocked or answered. Off it the reading takes its own
+    /// width, on the name's own line.
+    @ViewBuilder
+    private func nameRow(lines: Int?, stale: Bool) -> some View {
+        if lane == .none {
+            HStack(alignment: .firstTextBaseline, spacing: ReadingRoom.rowGap) {
+                name(lines: lines)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !stacked {
+                    statusBadge(stale: stale)
+                        .fixedSize()
+                        .alignmentGuide(VerticalAlignment.reading) { $0[.top] }
+                        .hidden()
+                }
+            }
+        } else {
+            HStack(alignment: .top, spacing: Theme.Space.sm) {
+                name(lines: lines)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                ZStack(alignment: .trailing) {
+                    statusBadge(stale: stale).fixedSize()
+                    if session.host != nil { focusRoom.frame(height: 0) }
+                }
+                .hidden()
+            }
+        }
+    }
+
+    /// What a blocked card is waiting for, whole: part of a question cannot be
+    /// answered.
+    @ViewBuilder
+    private var request: some View {
+        if let detail = approvalDetail {
+            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                Text("Waiting for approval")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Theme.textPrimary)
+                Text(verbatim: drawn(detail))
+                    .font(.system(.footnote, design: .monospaced))
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            .lineLimit(nil)
+        } else if !session.message.isEmpty {
+            message(lines: nil)
+        }
     }
 
     private func message(lines: Int?) -> some View {
@@ -1136,44 +1168,21 @@ struct SessionCardView: View {
             .accessibilityHidden(true)
     }
 
-    /// The right rail: what state this session is in, and the one thing you
-    /// can do about it.
+    /// The card's reading in the rail or, on a blocked card, over the room its
+    /// name keeps for it (`CardRail`): one that rolls (`RollingReading`).
     ///
-    /// Status on top because it is what you read; the control beneath it
-    /// because it is what you do about what you read. Both trailing-aligned, so
-    /// the rail keeps a clean edge whatever the length of the status word.
-    private func rail(stale: Bool) -> some View {
-        VStack(alignment: .trailing, spacing: Theme.Space.xs) {
-            // A reading that rolls in (`RollingReading`), at the rail's
-            // trailing edge, at its own width in a frame the rail's width: a
-            // wider reading going out overflows on the leading side, whole,
-            // into the gap the window reaches over. In a frame that grew to
-            // the word, the strip pushed it out on the trailing side and the
-            // window cut it ("PLANNIN").
-            RollingReading(reading: CardReading(state: display, stale: stale), edge: .trailing,
-                           room: .rail(hosted: session.host != nil)) {
-                statusBadge($0.state, stale: $0.stale)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
-            }
-
-            if session.host != nil {
-                FocusControl(session: session)
-            }
+    /// It stands at the trailing edge, at its own width in a frame as wide as
+    /// its room: a wider reading going out overflows on the leading side,
+    /// whole, into the gap the window reaches over. In a frame that grew to the
+    /// word, the strip pushed it out on the trailing side and the window cut it
+    /// ("PLANNIN").
+    private func reading(stale: Bool) -> some View {
+        RollingReading(reading: CardReading(state: display, stale: stale),
+                       room: blocked && lane == .none ? .row : .rail(hosted: session.host != nil)) {
+            statusBadge($0.state, stale: $0.stale)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
         }
-        // The rail takes exactly the width it needs and hands the rest to the
-        // content column. Letting it flex would take width from the name and
-        // the message, which are the two things the card exists to show.
-        //
-        // The priority is not decoration. The content column carries
-        // `maxWidth: .infinity`, and an HStack serves that greedily — it
-        // offered the rail what was left, which was too little for the word
-        // "Focus", and the button came out as a bare glyph. Sizing the rail
-        // first and giving the remainder to the content is the correct order
-        // here anyway: the rail's width is fixed by its longest status word,
-        // while the content is the part that should absorb whatever is left.
-        .fixedSize(horizontal: true, vertical: false)
-        .layoutPriority(1)
     }
 
     /// What state the session is in: its glyph and its word, in the state's
@@ -1260,16 +1269,6 @@ struct SessionCardView: View {
     private func send(_ type: CommandType) {
         Task { await store.sendCommand(type, for: session) }
     }
-
-    // MARK: - Status badge
-
-    // The pulsing badge that used to live here is gone. It looped forever on
-    // every active card, which is ambient animation: it reported nothing, it
-    // never stopped, and on a board left open all day it cost battery to say
-    // the same thing continuously. Motion on this board now means something
-    // changed. The state is carried by the icon, the word and the card's own
-    // tint instead — and on a stale card, which keeps only the word, by the
-    // "?" and the untinted surface (`statusBadge`).
 
     // MARK: - Time
 
@@ -1370,7 +1369,9 @@ struct SessionCardView: View {
         if stale {
             reading += ", no update for \(Self.spokenAge(of: session.updatedDate, at: now))"
         }
-        if !session.message.isEmpty {
+        if let request = approvalDetail {
+            reading += ". Waiting for approval. \(request)"
+        } else if !session.message.isEmpty {
             reading += ". \(session.message)"
         }
         return reading
@@ -1389,42 +1390,117 @@ private extension AccessibilityCustomContentKey {
     static var tokens: Self { Self("Tokens", id: "tokens") }
 }
 
+// MARK: - The rail
+
+/// A card's words with a rail beside them, or the words across the whole card
+/// where it is blocked, with its reading over the room they keep for it
+/// (`SessionCardView.nameRow`).
+///
+/// The rail carries what state the session is in and the one thing you can do
+/// about it: the status on top because it is what you read, the control under
+/// it because it is what you do about what you read. Both are at the trailing
+/// edge, so the rail keeps a clean one whatever the length of the status word.
+/// It takes exactly the width it needs and hands the rest to the words: its
+/// width is fixed by its longest piece, while the words are what should absorb
+/// whatever is left.
+///
+/// One Layout for both forms, and not a stack for each, so that the reading is
+/// the same view in both. A reading rolls in the view it is drawn in, and in a
+/// view made new by the change into BLOCKED, or out of it, it would only be
+/// drawn.
+private struct CardRail: Layout {
+    /// Whether the words run across the whole card.
+    let isAcross: Bool
+    /// Between the words and the rail.
+    let gap: CGFloat
+    /// Between the reading and the control.
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rail = rail(subviews)
+        let words = subviews[0].sizeThatFits(room(in: proposal.width, beside: rail))
+        return isAcross ? words
+            : CGSize(width: words.width + gap + rail.width, height: max(words.height, rail.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let rail = rail(subviews)
+        let room = room(in: bounds.width, beside: rail)
+        subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: room)
+        // Where the words say, or level with their top.
+        var top = bounds.minY
+        if isAcross, let kept = subviews[0].dimensions(in: room)[explicit: VerticalAlignment.reading] { top += kept }
+        let across = ProposedViewSize(width: rail.width, height: nil)
+        subviews[1].place(at: CGPoint(x: bounds.maxX, y: top), anchor: .topTrailing, proposal: across)
+        if subviews.count > 2 {
+            let below = top + subviews[1].sizeThatFits(across).height + spacing
+            subviews[2].place(at: CGPoint(x: bounds.maxX, y: below), anchor: .topTrailing, proposal: .unspecified)
+        }
+    }
+
+    private func room(in width: CGFloat?, beside rail: CGSize) -> ProposedViewSize {
+        ProposedViewSize(width: width.map { isAcross ? $0 : max(0, $0 - gap - rail.width) }, height: nil)
+    }
+
+    private func rail(_ subviews: Subviews) -> CGSize {
+        let pieces = subviews.dropFirst().map { $0.sizeThatFits(.unspecified) }
+        return CGSize(width: pieces.map(\.width).max() ?? 0,
+                      height: pieces.map(\.height).reduce(0, +) + spacing * CGFloat(max(0, pieces.count - 1)))
+    }
+}
+
+/// The top of the room a blocked card's words keep for its reading.
+private enum ReadingTop: AlignmentID {
+    static func defaultValue(in context: ViewDimensions) -> CGFloat { context[.top] }
+}
+
+private extension VerticalAlignment {
+    static let reading = VerticalAlignment(ReadingTop.self)
+}
+
 // MARK: - Focus
 
-/// The card's one control, living in the rail beneath the status badge — or,
-/// on a card stacked at an accessibility size, on a line of its own under the
-/// text, where it does add a 44pt line. On the kanban it stands in the room
-/// the card leaves for it (`SessionCardView.focusRoom`).
+/// The card's one control, in the rail beneath the status badge — or, on a
+/// card stacked at an accessibility size, on a line of its own under the text,
+/// where it does add a 44pt line. On the kanban it stands in the room the card
+/// leaves for it (`SessionCardView.focusRoom`). On a blocked card, which it is
+/// the answer to, it closes the card and is named in full, with the computer.
+/// All of them share command and outcome handling.
 ///
 /// Split out of the old FocusRow, a full-width footer behind a divider: cards
 /// WITH a control stood visibly taller than cards without one, which made the
 /// board look ragged. In the rail it costs no height at all, because the rail
 /// is the shorter of the card's two columns and the content sets the height.
 ///
-/// "Focus" rather than "Bring to front". The long label is the better sentence
-/// but it is ~155pt wide, and in a rail that width comes straight out of the
-/// name and the message — the two things you actually read. The verb alone
-/// carries it, and the full phrasing survives in the accessibility label and
-/// the context menu, where width is free.
+/// "Focus" rather than "Bring to front" in the rail. The long label is the
+/// better sentence but it is ~155pt wide, and there that width comes straight
+/// out of the name and the message — the two things you actually read. The
+/// verb alone carries it, and the full phrasing survives in the accessibility
+/// label and the context menu, where width is free.
 private struct FocusControl: View {
-    /// What of the control is drawn, and how. Off the kanban it is one piece.
-    /// A kanban card places its two buttons apart, so that neither's touch
-    /// area reaches the other's: Focus in the room left for it, and Resume
-    /// on a line of its own (`SessionCardView.card`).
+    /// What of the control is drawn, and how. Off the kanban, and on every
+    /// blocked card, it is one piece. A kanban card otherwise places its two
+    /// buttons apart, so that neither's touch area reaches the other's: Focus
+    /// in the room left for it, and Resume on a line of its own
+    /// (`SessionCardView.card`).
     enum Part {
-        case rail
+        case whole(FocusForm)
         case focus(FocusForm)
         case resume
     }
 
     @Environment(SessionStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var typeSize
     /// The kanban's cards in flight, which a tap asks about as it lands
     /// (`CardFlights`); off it the board's readings, which never fly, so a tap
     /// there always goes. The same object for as long as the board shows, so
     /// holding it never runs this again.
     @Environment(\.cardFlights) private var flights
     let session: Session
-    var part = Part.rail
+    var part = Part.whole(.rail)
+
+    private var target: String { host.map { store.machineLabel(for: $0) } ?? "computer" }
+    private var title: String { "Bring to front on \(target)" }
 
     private var host: Host? { session.host }
     private var online: Bool { host.map { store.isMachineOnline($0.machine.id) } ?? false }
@@ -1432,7 +1508,7 @@ private struct FocusControl: View {
 
     var body: some View {
         switch part {
-        case .rail:
+        case .whole(let form):
             // Stacked, not side by side. The rail is one button wide; Resume
             // sitting next to Focus would double that width and take it from the
             // name. Resume is also the rare one — it is only offered once a
@@ -1441,9 +1517,9 @@ private struct FocusControl: View {
                 if state?.resumeOffered == true {
                     resume(.rail)
                 }
-                focus(.rail)
+                focus(form)
             }
-            .fixedSize()
+            .fixedSize(horizontal: form != .across, vertical: true)
         case .focus(let form):
             focus(form)
                 .fixedSize()
@@ -1470,8 +1546,13 @@ private struct FocusControl: View {
     }
 
     private func focus(_ form: FocusForm) -> some View {
-        Button { send(.focus) } label: {
-            Self.face(form)
+        let across = form == .across
+        return Button { send(.focus) } label: {
+            if across && typeSize.isAccessibilitySize {
+                Text("Bring to front\non \(target)")
+            } else {
+                Self.face(form, word: across ? title : "Focus")
+            }
         }
         .buttonStyle(FocusButtonStyle(form: form))
         .disabled(!online)
@@ -1479,12 +1560,9 @@ private struct FocusControl: View {
         // Voice Control's "Tap Focus" finds it, and a sighted VoiceOver
         // user hears what they see. The sentence after it says what the
         // word does.
-        .accessibilityLabel(
-            online && host != nil
-                ? "Focus, bring to front on \(store.machineLabel(for: host!))"
-                : "Focus, bring to front"
-        )
-        .accessibilityInputLabels(["Focus", "Bring to front"])
+        .accessibilityLabel(across ? title : "Focus, bring to front on \(target)")
+        .accessibilityInputLabels(across ? [title, "Bring to front", "Focus"] : ["Focus", "Bring to front"])
+        .accessibilityHint(across ? "Raises the window. Respond on the computer." : "")
     }
 
     /// A button's glyph and word, Focus's unless it is given others.
@@ -1497,7 +1575,7 @@ private struct FocusControl: View {
     static func face(_ form: FocusForm, glyph: String = "macwindow.on.rectangle",
                      word: String = "Focus") -> some View {
         switch form {
-        case .rail, .low:
+        case .rail, .low, .across:
             HStack(spacing: Theme.Space.xxs) {
                 Image(systemName: glyph)
                 Text(word)
@@ -1534,6 +1612,8 @@ private enum FocusForm {
     /// On a narrow kanban card: the glyph over the word, 50 by 44pt, all of
     /// it drawn.
     case key
+    /// On a blocked card: as wide as the card, in the lines its words need.
+    case across
 
     /// How far the button reaches past what it draws, above and below.
     var reach: CGFloat { self == .low ? 6 : 0 }
@@ -1545,6 +1625,7 @@ private enum FocusForm {
         case .rail: 0
         case .low: 6
         case .key: Theme.Space.xxs
+        case .across: Theme.Space.xs
         }
     }
 }
@@ -1555,13 +1636,15 @@ private extension View {
     /// grows with its text.
     func focusFrame(_ form: FocusForm) -> some View {
         font(form == .key ? .caption2.weight(.semibold) : .subheadline.weight(.semibold))
-            .lineLimit(1)
+            .lineLimit(form == .across ? nil : 1)
+            .multilineTextAlignment(.center)
             // 12 rather than 16: every point of the rail's width is a point
             // taken off the name and the message beside it. The 44pt height is
             // what makes this a comfortable target, not the side padding.
             .padding(.horizontal, form == .key ? Theme.Space.xs : Theme.Space.sm)
             .padding(.vertical, form.air)
-            .frame(minWidth: form == .key ? 50 : nil, minHeight: form == .low ? 32 : 44)
+            .frame(minWidth: form == .key ? 50 : nil, maxWidth: form == .across ? .infinity : nil,
+                   minHeight: form == .low ? 32 : 44)
     }
 }
 
@@ -1742,6 +1825,7 @@ private struct FocusStatusLine: View {
 /// part of the button's frame and of its shape (`FocusForm.low`).
 private struct FocusButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.laneCard) private var lane
     var form = FocusForm.rail
 
     func makeBody(configuration: Configuration) -> some View {
@@ -1750,7 +1834,7 @@ private struct FocusButtonStyle: ButtonStyle {
             .foregroundStyle(isEnabled ? Theme.textPrimary : Theme.textTertiary)
             .background(
                 RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-                    .fill(configuration.isPressed ? Theme.cardBorder : Theme.raised)
+                    .fill(configuration.isPressed ? Theme.cardBorder : surface)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
@@ -1761,9 +1845,13 @@ private struct FocusButtonStyle: ButtonStyle {
             // button's edges. With the rounded shape SwiftUI gave the button
             // every tap up to 16pt outside it, on the words beside it too:
             // measured, a tap at a time. With this one it ends at its edges.
-            .contentShape(RoundedRectangle(cornerRadius: form == .rail ? Theme.Radius.md : 0, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: lane == .none ? Theme.Radius.md : 0, style: .continuous))
             .opacity(isEnabled ? 1 : 0.5)
     }
+
+    /// Raised over the card, and on a blocked card's red a wash of the text's
+    /// own ink, which the red shows through.
+    private var surface: Color { form == .across ? Theme.textPrimary.opacity(0.09) : Theme.raised }
 }
 
 /// Where a card sends the board: a session's screen and, when a subagent's
@@ -1825,7 +1913,7 @@ private struct CardIsColumnWideKey: EnvironmentKey {
 /// Whether the container a card sits in lets it be swiped away.
 ///
 /// Only the phone's List does. The card asks so that it can offer VoiceOver a
-/// Dismiss action exactly where the swipe is not already offering one.
+/// removal action exactly where the swipe is not already offering one.
 private struct CardsSwipeToDismissKey: EnvironmentKey {
     static let defaultValue = false
 }
@@ -1860,7 +1948,9 @@ struct SessionHistoryView: View {
     var subtaskId: String? = nil
 
     @State private var events: [HistoryEvent] = []
-    @State private var loaded = false
+    @State private var lastUpdated: Date?
+    @State private var failure: String?
+    private var loaded: Bool { lastUpdated != nil || failure != nil }
     /// How many answers have been asked for, and which of them is on screen
     /// (`load`).
     @State private var asked = 0
@@ -1908,7 +1998,7 @@ struct SessionHistoryView: View {
                 // to show. With subagents running, an empty or failed history
                 // is the timeline's business alone, and the section above it
                 // is painted from the live session whatever the fetch did.
-                if events.isEmpty && loaded && session?.subtasks == nil {
+                if events.isEmpty && lastUpdated != nil && failure == nil && session?.subtasks == nil {
                     emptyState
                 } else {
                     timeline(wide: geo.size.width - 2 * Theme.Space.md >= wideFrom)
@@ -1949,11 +2039,12 @@ struct SessionHistoryView: View {
             if let session {
                 events = DemoData.history(for: session)
             }
-            loaded = true
+            lastUpdated = Date()
+            failure = nil
             return
         }
         guard let board = store.board else {
-            loaded = true
+            failure = "Session history is unavailable."
             return
         }
         asked += 1
@@ -1962,13 +2053,24 @@ struct SessionHistoryView: View {
         // faster than one round trip — parallel tool calls, a slow tunnel —
         // would cancel every request before its answer came, and the screen
         // would stay blank for as long as the burst lasted.
-        let fetched = await Task { try? await AgStatusAPI.history(of: sessionId, for: board) }.value
-        // An answer older than the one on screen is dropped, never laid over
-        // it. The pull to refresh is ordered the same way.
-        guard answer > shown else { return }
+        let result = await Task { try await AgStatusAPI.history(of: sessionId, for: board) }.result
+        // Newer responses win, including failed refreshes. Never discard the
+        // last successful timeline for the sake of an error or a removed row.
+        guard answer > shown, store.board == board, !store.isDemo else { return }
         shown = answer
-        if let fetched { events = fetched }
-        loaded = true
+        switch result {
+        case .success(let fetched):
+            if session == nil && !events.isEmpty && fetched.isEmpty { return }
+            events = fetched
+            lastUpdated = Date()
+            failure = nil
+        case .failure(let error):
+            if error as? APIError == .boardNotFound {
+                failure = "Session history is unavailable on this server."
+            } else {
+                failure = lastUpdated == nil ? "Couldn’t load session history." : "Couldn’t refresh session history."
+            }
+        }
     }
 
     // MARK: Timeline
@@ -1984,6 +2086,17 @@ struct SessionHistoryView: View {
                 }
                 if let subtasks = session?.subtasks {
                     subtaskSection(subtasks, wide: wide)
+                }
+                if let failure {
+                    HistoryLoadNotice(message: failure, lastUpdated: lastUpdated,
+                                      loading: asked > shown, retry: load)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else if !loaded {
+                    ProgressView("Loading history…")
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
                 ForEach(Array(events.enumerated()), id: \.element.id) { index, event in
                     HistoryRow(
@@ -2054,7 +2167,7 @@ struct SessionHistoryView: View {
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 6, trailing: 16))
-        if events.isEmpty && loaded {
+        if events.isEmpty && loaded && failure == nil {
             emptyState
                 .frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)

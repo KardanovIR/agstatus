@@ -1116,19 +1116,6 @@ struct UsageHistory: Codable, Equatable, Sendable {
         self.history = history
         self.projects = projects
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case days, history, projects
-    }
-
-    /// Tolerant decoding: an older server that answers with something else
-    /// entirely leaves an empty screen rather than an error.
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        days = (try? container.decode(Int.self, forKey: .days)) ?? Self.defaultDays
-        history = (try? container.decode([UsageHistorySeries].self, forKey: .history)) ?? []
-        projects = (try? container.decode([UsageProjectDay].self, forKey: .projects)) ?? []
-    }
 }
 
 // MARK: - Streak

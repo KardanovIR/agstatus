@@ -74,8 +74,9 @@ export const HISTORY = [
 export interface BoardOptions {
   /**
    * Stubs window.matchMedia, with `(max-width: 560px)` matching when true.
-   * Left undefined, the board gets no matchMedia at all — the case it has to
-   * read as wide — which is also what every test before 1.7.0 ran under.
+   * Left undefined, and `media` with it, the board gets no matchMedia at all
+   * — the case it has to read as wide — which is also what every test before
+   * 1.7.0 ran under.
    */
   phone?: boolean;
   /** What GET …/history answers: an event list (default HISTORY), or 'fail' for a 500. */
@@ -87,6 +88,13 @@ export interface BoardOptions {
    * when a browser takes an older release's page from its cache.
    */
   page?: string;
+  /**
+   * Reduced motion and more contrast, answered by the stub matchMedia made at
+   * load, which also answers the phone breakpoint; setMedia changes them. The
+   * board subscribes to reduced motion as it loads, so a test that turns it
+   * on later needs this.
+   */
+  media?: { reduce?: boolean; contrast?: boolean };
 }
 
 export type Board = Awaited<ReturnType<typeof loadBoard>>;
@@ -110,15 +118,22 @@ export async function loadBoard(opts: BoardOptions = {}) {
   const win: Record<string, unknown> = {               // marks.js writes AGSTATUS_MARKS onto this
     addEventListener(type: string, fn: () => void) { listeners[type] = fn; },
   };
-  // The phone breakpoint, as a MediaQueryList that a test can flip. jsdom has
-  // no matchMedia of its own.
+  // The phone breakpoint, reduced motion and more contrast, as MediaQueryLists
+  // that a test can flip, each telling only its own listeners. jsdom has no
+  // matchMedia of its own.
   let phone = Boolean(opts.phone);
-  const mediaListeners: Array<() => void> = [];
-  if (opts.phone !== undefined) {
+  const media = { reduce: Boolean(opts.media?.reduce), contrast: Boolean(opts.media?.contrast) };
+  const answers: Record<string, () => boolean> = {
+    '(max-width: 560px)': () => phone,
+    '(prefers-reduced-motion: reduce)': () => media.reduce,
+    '(prefers-contrast: more)': () => media.contrast,
+  };
+  const heard = new Map<string, Array<() => void>>();
+  if (opts.phone !== undefined || opts.media !== undefined) {
     win.matchMedia = (query: string) => ({
       media: query,
-      get matches() { return query === '(max-width: 560px)' && phone; },
-      addEventListener(_type: string, fn: () => void) { mediaListeners.push(fn); },
+      get matches() { return Boolean(answers[query]?.()); },
+      addEventListener(_type: string, fn: () => void) { heard.set(query, [...(heard.get(query) ?? []), fn]); },
       removeEventListener() {},
     });
   }
@@ -194,11 +209,87 @@ export async function loadBoard(opts: BoardOptions = {}) {
     /** Crosses the phone breakpoint, and tells whoever subscribed to it. */
     setPhone(v: boolean) {
       phone = v;
-      for (const fn of mediaListeners) fn();
+      for (const fn of heard.get('(max-width: 560px)') ?? []) fn();
+    },
+    /** Turns reduced motion or more contrast on or off, and tells whoever subscribed to it. */
+    setMedia(name: 'reduce' | 'contrast', on: boolean) {
+      media[name] = on;
+      const query = name === 'reduce' ? '(prefers-reduced-motion: reduce)' : '(prefers-contrast: more)';
+      for (const fn of heard.get(query) ?? []) fn();
     },
     hash: () => hash,
     settle: () => vi.advanceTimersByTimeAsync(1),
     lastCommandId: () => JSON.parse(calls.filter((c) => c.url.endsWith('/commands')).pop()!.body).id as string,
     calls,
+  };
+}
+
+/** The tab showing, which jsdom's never is: its document is hidden unless it pretends to be drawn. */
+export const tabShows = (b: Board, showing = true) =>
+  Object.defineProperty(b.win.document, 'hidden', { configurable: true, get: () => !showing });
+
+/** A Web Animation the board asked for, as motionRig records it. */
+export interface Played {
+  el: Element;
+  frames: Array<Record<string, unknown>>;
+  options: Record<string, unknown>;
+  /** As the board set it: null until it does. */
+  startTime: number | null;
+  cancelled: boolean;
+  cancel(): void;
+}
+
+/**
+ * What a card's change of state needs and jsdom lacks, stood in for: the tab
+ * showing, a document timeline whose clock `advance` moves together with the
+ * fake timers (from 5000), computed colours (the card's surface rgb(1, 2, 3)
+ * and edge rgb(4, 5, 6), and the same edge for its mark), and
+ * Element.prototype.animate, which records what was asked and runs nothing.
+ * So a test asserts what the board ASKED for: the animations it started,
+ * their keyframes, options and start times, and which it cancelled.
+ *
+ * `noAnimate` takes animate away, as in a browser without Web Animations;
+ * `noLinear` makes it throw for a `linear()` easing, as in one that predates
+ * it. Call vi.useFakeTimers() before loadBoard, and vi.unstubAllGlobals()
+ * after the test, which takes the colours away again.
+ */
+export function motionRig(b: Board, opts: { noAnimate?: boolean; noLinear?: boolean } = {}) {
+  const played: Played[] = [];
+  let now = 5000;
+  tabShows(b);
+  Object.defineProperty(b.win.document, 'timeline', { configurable: true, value: { get currentTime() { return now; } } });
+  const proto = b.win.Element.prototype as unknown as { animate?: unknown };
+  if (opts.noAnimate) delete proto.animate;
+  else {
+    proto.animate = function animate(this: Element, frames: Array<Record<string, unknown>>, options: Record<string, unknown>) {
+      if (opts.noLinear && typeof options.easing === 'string' && options.easing.startsWith('linear(')) {
+        throw new TypeError(`Failed to execute 'animate': '${options.easing.slice(0, 12)}…' is not a valid easing`);
+      }
+      const a: Played = { el: this, frames, options, startTime: null, cancelled: false, cancel() { this.cancelled = true; } };
+      played.push(a);
+      return a;
+    };
+  }
+  vi.stubGlobal('getComputedStyle', () => ({ backgroundColor: 'rgb(1, 2, 3)', borderTopColor: 'rgb(4, 5, 6)', transform: 'none' }));
+  const running = () => played.filter((a) => !a.cancelled);
+  const pseudo = (a: Played) => a.options.pseudoElement;
+  const isMark = (a: Played) => pseudo(a) === '::after' && a.frames.some((f) => 'opacity' in f);
+  const isInk = (a: Played) => pseudo(a) === '::after' && a.frames.some((f) => 'borderColor' in f);
+  return {
+    /** Every animation asked for, cancelled ones included, in order. */
+    played,
+    running,
+    /** The strip's roll, running. */
+    roll: () => running().filter((a) => a.el.classList.contains('reading-strip')),
+    /** The card's own colours easing (an animation on the card itself), running. */
+    ease: (card: Element) => running().filter((a) => a.el === card && pseudo(a) === undefined),
+    /** The mark's opacity plans on ::after, running; allMarks counts cancelled ones too. */
+    marks: () => running().filter(isMark),
+    allMarks: () => played.filter(isMark),
+    /** The mark's ink easing on ::after, running. */
+    ink: () => running().filter(isInk),
+    /** The timeline's time now. */
+    now: () => now,
+    advance: async (ms: number) => { now += ms; await vi.advanceTimersByTimeAsync(ms); },
   };
 }
