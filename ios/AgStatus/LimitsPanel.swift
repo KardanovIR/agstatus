@@ -119,7 +119,7 @@ private struct LimitsGrid {
         // shrinking after the letters have stopped.
         let textScale = max(1, textScale)
         let beside = (identity: 170 * textScale, gap: CGFloat(24))
-        let under = (identity: 152 * textScale, gap: CGFloat(20))
+        let under = (identity: 158 * textScale, gap: CGFloat(20))
 
         func lines(_ count: Int, _ tracks: Int) -> Int { (count + tracks - 1) / tracks }
         let room = (inner - under.identity) / (Self.trackMin * scale + under.gap)
@@ -151,8 +151,9 @@ private struct LimitsRow: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            // The count may run on into the gap, up to 8pt from the meters:
-            // "10 sessions" needs 4pt more than the narrower block has.
+            // The line may run on into the gap, up to 8pt from the meters:
+            // "10 sessions" and the chevron after it need 10pt more than the
+            // narrower block has.
             line
                 .frame(width: grid.identity + grid.gap - Theme.Space.xs, alignment: .leading)
                 .padding(.trailing, Theme.Space.xs)
@@ -194,8 +195,8 @@ private struct LimitsRow: View {
         .accessibilityInputLabels(["\(group.name) usage", group.name])
     }
 
-    /// The agent's mark and name, and its count where it fits whole, as a
-    /// head's line gives them.
+    /// The agent's mark and name, its count where it fits whole, and the
+    /// chevron that says the row opens, as a head's line gives them.
     private var line: some View {
         HStack(spacing: 0) {
             AgentIdentity(source: group.source)
@@ -207,6 +208,7 @@ private struct LimitsRow: View {
                 }
             }
             Spacer(minLength: 0)
+            UsageChevron()
         }
         .accessibilityHidden(true)
     }

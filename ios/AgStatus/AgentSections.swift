@@ -61,6 +61,22 @@ struct AgentIdentity: View {
     }
 }
 
+/// What closes an agent's line, in a head and in the kanban's limits panel:
+/// the sign that a press opens its usage. Whole or not at all, so that the
+/// route to history is visible without displacing the name.
+struct UsageChevron: View {
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(Theme.textTertiary)
+                .padding(.leading, Theme.Space.xxs)
+                .fixedSize()
+            FitsAsNothing()
+        }
+    }
+}
+
 // MARK: - AgentHead
 
 /// One agent's head: who it is, how many sessions it has on the board, and
@@ -234,15 +250,7 @@ struct AgentHead: View {
                 }
             }
             Spacer(minLength: 0)
-            // Make the route to history visible without displacing the name.
-            ViewThatFits(in: .horizontal) {
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Theme.textTertiary)
-                    .padding(.leading, Theme.Space.xxs)
-                    .fixedSize()
-                FitsAsNothing()
-            }
+            UsageChevron()
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

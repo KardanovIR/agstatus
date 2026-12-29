@@ -285,18 +285,18 @@ The usage screen and a session's history are unchanged.
 
 ## Limits
 
-One panel across all three columns, one row per agent, never side by side, so
-it cannot be read as the columns' headings. Its content does not change: the
-mark, name and session count, then every window's label, percentage, reset and
-bar, with the bars of every agent lined up. Windows take one line above their
-bar where each has at least 290pt (scaled), otherwise two; below 150pt they
-wrap within the row, into as few tracks as keep every agent at its fewest
-lines, so six limits are three over three. Two agents take 88pt in landscape
-and 124 in portrait, where two strips took about 146 and 197. A hairline
-between agents marks two separate buttons, each at least 44pt tall, so three
-agents take 132pt in landscape. A row has 6pt of air above its meters and 9
-below them, which stands the hairline midway between two rows' ink. It is
-always pinned.
+One panel across all three columns, one row per agent, never side by side, so it
+cannot be read as the columns' headings. Its content does not change: the mark,
+name and session count, the chevron that says a press opens the agent's usage,
+then every window's label, percentage, reset and bar, with the bars of every
+agent lined up. Windows take one line above their bar where each has at least
+290pt (scaled), otherwise two; below 150pt they wrap within the row, into as few
+tracks as keep every agent at its fewest lines, so six limits are three over
+three. Two agents take 88pt in landscape and 124 in portrait, where two strips
+took about 146 and 197. A hairline between agents marks two separate buttons,
+each at least 44pt tall, so three agents take 132pt in landscape. A row has 6pt
+of air above its meters and 9 below them, which stands the hairline midway
+between two rows' ink. It is always pinned.
 
 ## Motion
 
