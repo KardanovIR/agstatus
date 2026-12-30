@@ -109,7 +109,10 @@ final class CardHeights: ObservableObject, @unchecked Sendable {
     /// all of it or less than none. A pass that is drawn, in the middle of an
     /// opening, sets the phase at once, and SwiftUI adds what is left of the
     /// running animation to it all the same.
-    static func left(isOpen: Bool, phase: Double) -> CGFloat { min(max(isOpen ? 1 - phase : phase, 0), 1) }
+    static func left(isOpen: Bool, phase: Double) -> CGFloat {
+        let left = isOpen ? 1 - phase : phase
+        return CGFloat(min(max(left, 0), 1))
+    }
 }
 
 // MARK: - What both forms draw

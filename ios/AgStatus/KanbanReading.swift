@@ -588,8 +588,8 @@ private struct Rise: GeometryEffect {
     func effectValue(size: CGSize) -> ProjectionTransform {
         let left = newest - risen
         guard left != 0 else { return ProjectionTransform() }
-        return ProjectionTransform(CGAffineTransform(translationX: 0,
-                                                     y: left * ReadingWindow.pitch(size.height, margin, scale)))
+        let drop = CGFloat(left) * ReadingWindow.pitch(size.height, margin, scale)
+        return ProjectionTransform(CGAffineTransform(translationX: 0, y: drop))
     }
 }
 

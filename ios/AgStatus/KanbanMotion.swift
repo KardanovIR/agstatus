@@ -111,7 +111,7 @@ enum KanbanMotion {
     /// little higher.
     static let comeWait: TimeInterval = 0.10
     static let come: TimeInterval = 0.50
-    static let comeScale: Double = 0.95
+    static let comeScale: CGFloat = 0.95
     static let comeDrop: CGFloat = 10
     /// It fades in from next to nothing, not from nothing. Fainter than about
     /// this, a card is not drawn at all, and its contents were drawn in the
@@ -1135,11 +1135,14 @@ private struct Settles: GeometryEffect {
 
     func effectValue(size: CGSize) -> ProjectionTransform {
         guard left > 0 else { return ProjectionTransform() }
-        let scale = 1 - (1 - KanbanMotion.comeScale) * left
+        // All in CGFloat. A sum this long that mixes it with Double is
+        // ambiguous to Xcode 26.3, which CI builds with.
+        let way = CGFloat(left)
+        let scale = 1 - (1 - KanbanMotion.comeScale) * way
         return ProjectionTransform(CGAffineTransform(
             a: scale, b: 0, c: 0, d: scale,
             tx: (1 - scale) * size.width / 2,
-            ty: (1 - scale) * size.height / 2 - KanbanMotion.comeDrop * left
+            ty: (1 - scale) * size.height / 2 - KanbanMotion.comeDrop * way
         ))
     }
 }
