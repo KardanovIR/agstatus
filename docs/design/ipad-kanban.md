@@ -396,8 +396,11 @@ one), neighbours that make room for it, and one mark where it lands.
   gap close with the carried cards, 0.12 s after the last one sets off.
 - **Removing a card** asks first. The card then stays, under "Removing…", until
   the server or the stream says it is gone, and goes as any other does; one the
-  server will not remove stays as it was. The demo, which has no server, takes a
-  quarter of a second.
+  server will not remove stays as it was, and the board asks whether to try
+  again. With Settings or the pairing sheet open, it asks once that has gone:
+  under a sheet iOS shows no question, then or later, and one left unanswered
+  keeps the cards from moving. The demo, which has no server, takes a quarter of
+  a second.
 
 **Only what is live, and in front of the reader, moves.** A launch, a reconnect,
 a pull to refresh, a rotation, a resize or a change of text size is drawn at

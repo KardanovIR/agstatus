@@ -835,6 +835,10 @@ enum DemoData {
     ///                           full-screen iPad can stand in for Split View)
     ///   AGSTATUS_OPEN_SHEET    remove (show the first blocked demo card's
     ///                           confirmation without sending any request)
+    ///                           | refused (BoardView: Settings, and under it
+    ///                           the question of a server that would not
+    ///                           remove a card; it shows once Settings has
+    ///                           closed)
     ///   AGSTATUS_DEMO_CONNECTION live | connecting | idle | gone (BoardView:
     ///                           the toolbar's connection lamp, in that
     ///                           state, where the DEMO badge would be;

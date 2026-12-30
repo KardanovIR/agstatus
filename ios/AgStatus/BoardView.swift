@@ -245,10 +245,8 @@ struct BoardView: View {
                     .accessibilityLabel("Settings")
                 }
             }
-            .modifier(SessionRemovalPresenter())
+            .modifier(BoardSheets(settings: $showSettings, pair: $showPairSheet))
             .task { await openHistoryForScreenshots() }
-            .sheet(isPresented: $showPairSheet) { PairSheet() }
-            .sheet(isPresented: $showSettings) { SettingsView() }
             .task(id: store.board) {
                 if let board = store.board, board.token != nil, !pushTipShown {
                     await notifications.probeServerSupport(for: board)
@@ -521,7 +519,8 @@ struct BoardView: View {
     /// screens and the states only a touch makes, none of which have a launch
     /// argument, and simctl cannot tap.
     /// AGSTATUS_OPEN_SHEET=settings|pair presents that sheet, or remove
-    /// opens the confirmation for a sample card in demo mode.
+    /// opens the confirmation for a sample card in demo mode; refused asks
+    /// again about one while Settings is open, and then closes Settings.
     /// AGSTATUS_OPEN_HISTORY=1 opens the first session's timeline, and
     /// AGSTATUS_OPEN_HISTORY=<session id> that session's;
     /// AGSTATUS_OPEN_USAGE=<source> opens that agent's usage history;
@@ -539,6 +538,14 @@ struct BoardView: View {
             if let session = store.sessions.first(where: { $0.status == .blocked }) ?? store.sessions.first {
                 store.requestRemoval(session)
             }
+            return
+        case "refused" where store.isDemo:
+            guard let session = store.sessions.first else { return }
+            showSettings = true
+            try? await Task.sleep(for: .seconds(2))
+            store.requestRemoval(session, retry: true)
+            try? await Task.sleep(for: .seconds(2))
+            showSettings = false
             return
         default: break
         }
@@ -2389,15 +2396,43 @@ extension Logger {
 }
 #endif
 
+/// What the board puts over itself: its two sheets, and the question before a
+/// card is removed, which waits until no sheet is left over the board.
+///
+/// Asked for under a sheet, or as one starts to go, an alert is never shown,
+/// then or later. A server that will not remove a card can answer while the
+/// reader has Settings open, and its question then stood first in the queue
+/// for good: no other card could be removed, and none moved
+/// (`BoardView.shownInFront`), until the app was started again. Over a pushed
+/// screen an alert is shown at once, and nothing waits.
+private struct BoardSheets: ViewModifier {
+    @Binding var settings: Bool
+    @Binding var pair: Bool
+    /// Until the last of a sheet has gone: `settings` and `pair` go as it
+    /// starts to.
+    @State private var isOver = false
+
+    func body(content: Content) -> some View {
+        let isUp = settings || pair
+        content
+            .modifier(SessionRemovalPresenter(waits: isUp || isOver))
+            .sheet(isPresented: $pair, onDismiss: { isOver = false }) { PairSheet() }
+            .sheet(isPresented: $settings, onDismiss: { isOver = false }) { SettingsView() }
+            .onChange(of: isUp) { _, isUp in if isUp { isOver = true } }
+    }
+}
+
 /// The alert is owned by the board. A swiped or long-pressed row can
 /// disappear or be recycled without dismissing the user's decision.
 private struct SessionRemovalPresenter: ViewModifier {
     @Environment(SessionStore.self) private var store
+    /// Whether the question has to wait (`BoardSheets`).
+    let waits: Bool
 
     func body(content: Content) -> some View {
-        let request = store.removalQueue.first
+        let request = waits ? nil : store.removalQueue.first
         let presented = Binding<SessionStore.Removal?>(
-            get: { store.removalQueue.first },
+            get: { waits ? nil : store.removalQueue.first },
             set: { value in
                 if value == nil, let request { store.closeRemoval(request) }
             }
