@@ -51,7 +51,7 @@ The terms are the kanban's:
 | Into BLOCKED, from anything | Rolls to BLOCKED, eases to red and opens, with **no mark**: the needs-you bar is the alarm, and comes or beats as it always did. A mark due or showing goes in 0.12 s, in the ink it came in. Above the default text size PLANNING, the widest word, would roll out over the name, so there BLOCKED is drawn at once, and the card opens as ever. |
 | Out of BLOCKED, or into DONE or IDLE, or a new prompt into work | Rolls, and the edge takes the kanban's landing mark, full ink, where the card stands. Out of BLOCKED it eases and closes as well. |
 | A turn soon after a mark | The turn's mark plays anyway, rising from whatever shows to full ink and never dipping, so a finish is never less than the phase change before it. |
-| Several changes on one card | Each rolls, carrying on to the newest; a change within 0.30 s of a roll's start waits for it, at most 1 s. |
+| Several changes on one card | Each rolls, carrying on to the newest; a change within 0.30 s of a roll's start waits for it (0.40 s where the card opens or closes), at most 1 s. |
 | A card arriving or leaving, live | The list slides, as before, and a card changed in the same update is never cross-faded from its old words to its new: it rolls and marks. A section's count and every card's age change in one frame. The next change waits for the slide. |
 | The note of how long a card waited ("Waited 2m") | Comes with the change of state that ends the wait and goes with the card's next change, a new line included, drawn at once where it will stand, as all the card's words are. A card that opens or closes in that change does so over it. |
 | A list (reconnect, pull to refresh), a launch, a return to the app, a rotation, a new text size | Drawn at once: no slide, no roll, no mark; a roll in progress ends there. |
@@ -84,7 +84,7 @@ while the bar stands over it.
 | Turn mark | [s, s, 1, 0] at [0, 0.18, 0.28, 1.08] s, s what shows (0 at rest); full ink under Increase Contrast too; plays whatever the 2 s rule says, and starts it again | the landing mark: 0.74 s after the card sets off, 0.10 up, 0.80 down |
 | Reduce Motion | phase [0.55, 0.55, 0] at [0, 1.6, 2.0] s; turn [1, 1, 0] at [0, 2.7, 3.0] s | the same in place |
 | Into BLOCKED | none; a mark due or showing [s, 0] over 0.12 s | the red landing mark |
-| What waits | the stream's frames, for a roll's start and 0.30 s, as long for a card that opens or closes with its word drawn, and 0.5 s for the list's slide; at most 1 s | the same, and for cards in flight |
+| What waits | the stream's frames, for a roll's start and 0.30 s, 0.40 s for a card that opens or closes, its word rolled or drawn, and 0.5 s for the list's slide; at most 1 s | the same, and for cards in flight |
 | Slide | `.snappy`, in a pass that moves | the kanban's own |
 
 ## Why it differs from the kanban
@@ -117,7 +117,9 @@ while the bar stands over it.
   slides. A card that was blocked an eighth of a second after another arrived
   opened in its old row, over its neighbours, and then the rows jumped 75pt to
   where they belonged. The commonest case is a new session whose first prompt
-  follows at once.
+  follows at once. The other way round, a card that opens or closes is waited
+  for to the end: what was left of it at 0.30 s, the rows made up in a step of 2
+  to 4pt as the slide came to rest.
 - **A card's note is handed to it with its session.** A List tells a row that
   the store has changed before it hands the row its new session. A row that
   read the note from the store itself was laid out once with the new note and

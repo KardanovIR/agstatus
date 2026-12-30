@@ -422,9 +422,12 @@ struct RollingReading<Cell: View>: View {
                 let rolled = next.receive(reading, rolls: rolls(strip.going, to: reading), at: CardFlights.now)
                 quietly { strip = next }
                 // A card opens and closes in the roll's own time, also where
-                // its word is drawn (`Unfolding`).
+                // its word is drawn (`Unfolding`), and is waited for to the
+                // end. A List gives no row a new height while it slides, so
+                // what was left of an opening when a new card arrived, 0.30 s
+                // into it, the rows made up in a step of 2 to 4pt at rest.
                 let unfolds = change == .rolled && (old.state == .blocked) != (reading.state == .blocked)
-                if rolled || unfolds { flights?.turn(for: ReadingMotion.landed) }
+                if rolled || unfolds { flights?.turn(for: unfolds ? ReadingMotion.roll : ReadingMotion.landed) }
             }
             // A pass that is drawn takes a strip with it: a list, a
             // reconnect, the board turned or its text resized, a return to
