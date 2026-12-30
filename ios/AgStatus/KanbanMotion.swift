@@ -1046,7 +1046,10 @@ private struct Aloft: ViewModifier, Animatable {
     func body(content: Content) -> some View {
         let isUp = raised > flight
         content
-            .transition(.goes(atOnce: isUp))
+            // At its last fiftieth it has landed, as far as an eye can tell.
+            // A session that ends with its turn is removed right there, once
+            // its card has flown to Done (`KanbanMotion.landed`), and fades.
+            .transition(.goes(atOnce: raised - flight > 0.02))
             // Far past any number of cards that have been carried.
             .zIndex(isUp ? flight + (toNeedsYou ? 2_000_000 : 1_000_000) : flight)
     }
